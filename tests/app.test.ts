@@ -1278,7 +1278,12 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         assert.equal(afterWake.activities.length, initialCount + 1);
         assert.equal(afterWake.activities.at(-1)?.plannedMs, 30 * 60000);
         assert.equal(utterances.length, spoken + 1);
-        assert.match(utterances.at(-1)!.text, /started/);
+        assert.equal(utterances.at(-1)!.text, "I've started your thirty minute timer.");
+        assert.equal(
+          document.querySelector(".assistant-response p")?.textContent,
+          "Your 30-minute timer session has started.",
+          "Speech formatting must never change the visible reply",
+        );
         await finishSpeech();
 
         await deliver("Sobs!", true);

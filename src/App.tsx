@@ -1325,7 +1325,7 @@ export default function App() {
               }}
               onChange={commit}
               voices={speech.voices}
-              speak={speech.speak}
+              speak={(text) => speech.speak(text, { previewVoice: true })}
               onClear={() => {
                 cancelQuestion();
                 updateConversation(emptyConversation());

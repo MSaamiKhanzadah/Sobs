@@ -52,3 +52,13 @@ Branch `feature/open-ended-tracking` starts at `b8dcb13`. Voice, wake-word and t
 - For the UI redesign, use `timerReading(activity, now)`. Render `displayMs`, rounding down for elapsed and up for countdown. Elapsed sessions have null `remainingMs` and `progress`. Countdown progress is a fraction from 0 to 1. Keep the approved clock and accessible labels in `Dashboard.tsx` when reconciling UI changes.
 - Running intervals include time while the browser is closed. Pauses are excluded. These remain estimates pending the existing actual-time report. Voluntary past logs such as “I rested for 20 minutes” require confirmation and reject overlap with live, saved or confirmed time. Explicit rest is never labeled wasted.
 - `npm test` passed 205/205 tests. `npm run build` passed TypeScript, Vite and offline shell generation. Tests cover simulated wake events, IndexedDB remounts, mixed timers, interruptions, clock rollback, schedules, English and Hinglish examples, and retrospective confirmation. Real-device speech recognition remains unverified. Use explicit past ranges within a local day or a recent duration up to 24 hours.
+
+## Multilingual speech output
+
+Branch `feature/multilingual-speech` starts at `d31a5b4`. The UI keeps the original response. `speak(displayText, { spokenText, language, followUp })` accepts optional speech-only wording and an optional `en`, `hi` or `ur` hint. The existing Settings voice preview explicitly auditions the selected voice. Recognition and command parsing are unchanged.
+
+`src/lib/tts/provider.ts` plans spoken text and coordinates one cancellable reply. To integrate another engine, pass a stable `TtsProvider` as the third argument to `useSpeech`. The browser implementation uses built-in synthesis. Keep microphone ownership in the hook, including during pauses between sentences. An interrupted reply must never start another segment or a follow-up.
+
+The planner prefers a language-compatible saved voice, then ranks matching voices by locality and quality hints. Browser voices may use a network connection. Roman conversion covers common phrases and names. Unknown words retain their spelling. Shared Hindi and Urdu vocabulary can be ambiguous. If neither voice is listed, Roman input stays Roman. Native scripts keep their locale for browser fallback. Text stays available on playback failure.
+
+`npm test` passed 215/215 tests and `npm run build` passed. Automated checks cover speech input, display text, changing voice lists, fallback, interruptions, delayed callbacks and wake coordination. No listening test was performed. Compare the check-in, a prayer reminder and a timer reply on target devices before judging pronunciation, pacing or naturalness.
