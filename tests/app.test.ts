@@ -184,7 +184,11 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
     });
   };
   const navigate = async (name: string) =>
-    click(button(name, document.querySelector(".sidebar")!));
+    click(
+      document.querySelector<HTMLButtonElement>(
+        name === "Home" ? ".home-link" : `nav button[aria-label="${name}"]`,
+      )!,
+    );
   const select = async (element: HTMLSelectElement, value: string) => {
     await act(async () => {
       element.value = value;
@@ -251,6 +255,11 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
       "unsupported recognition keeps a working text fallback",
       async () => {
         assert.ok(document.querySelector("#command"));
+        assert.equal(document.querySelector('[role="timer"]'), null);
+        assert.match(
+          document.querySelector(".coverage")?.textContent ?? "",
+          /Unaccounted today/,
+        );
         assert.equal(
           document.querySelector<HTMLButtonElement>(
             '[aria-label="Start voice command"]',
@@ -259,7 +268,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         );
         assert.match(
           document.body.textContent ?? "",
-          /Your keyboard works here/,
+          /Voice unavailable · Type a command/,
         );
       },
     );
@@ -456,15 +465,26 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         assert.equal(loadPreferences().assistantName, "Mira");
         assert.equal(loadPreferences().theme, "dark");
         assert.ok(document.documentElement.classList.contains("dark"));
-        await navigate("Dashboard");
-        assert.match(document.body.textContent ?? "", /Mira has your back/);
+        await navigate("Home");
+        assert.equal(
+          document.querySelector<HTMLInputElement>("#command")?.placeholder,
+          "Ask Mira…",
+        );
       },
     );
 
     await t.test(
       "history corrections are recorded and clearly marked; review opens",
       async () => {
-        await navigate("History");
+        await navigate("My Day");
+        assert.ok(document.querySelector(".schedule-page"));
+        assert.ok(document.querySelector("#actual-time"));
+        assert.equal(document.querySelectorAll('input[type="date"]').length, 1);
+        await click(
+          document.querySelector(
+            "details.day-breakdown summary",
+          )! as HTMLElement,
+        );
         const row = [...document.querySelectorAll(".history-row")].find(
           (element) => element.textContent?.includes("watching reels"),
         );
@@ -499,7 +519,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
             '[aria-label="Close dialog"]',
           )!,
         );
-        await navigate("Dashboard");
+        await navigate("Home");
         await command(
           `Remind me to Exercise check-in at ${timeOf(clock)} for 10 minutes`,
         );
@@ -510,7 +530,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         await click(button("Confirm schedule"));
         await navigate("Settings");
         await click(labelInput("Schedule reminders"));
-        await navigate("Dashboard");
+        await navigate("Home");
         await act(async () => {
           await new Promise((resolve) => setTimeout(resolve, 600));
         });
@@ -602,7 +622,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
     await t.test(
       "weekday conflicts require explicit move, skip, or keep and preserve series definitions",
       async () => {
-        await navigate("Schedule");
+        await navigate("My Day");
         await fill(
           document.querySelector<HTMLInputElement>(
             '[aria-label="Schedule date"]',
@@ -688,7 +708,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
             '[aria-label="Start Morning study"]',
           )!,
         );
-        await navigate("Dashboard");
+        await navigate("Home");
         clock += 60_000;
         await command("Stop this activity");
         await command("Yes");
@@ -734,7 +754,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
     await t.test(
       "daily start/end editing, overnight display, persistence, and deletion preserve timer history",
       async () => {
-        await navigate("Schedule");
+        await navigate("My Day");
         const sleepDate = shiftDate(futureDate, 3);
         const carryDate = shiftDate(sleepDate, 1);
         const historyCount = (await readStored()).activities.length;
@@ -783,7 +803,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
           await delay();
         });
         await settle();
-        await navigate("Schedule");
+        await navigate("My Day");
         await fill(
           document.querySelector<HTMLInputElement>(
             '[aria-label="Schedule date"]',
@@ -841,7 +861,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
     await t.test(
       "full scheduling UI supports series scopes and explicit missed-activity decisions",
       async () => {
-        await navigate("Schedule");
+        await navigate("My Day");
         const seriesDate = shiftDate(futureDate, 20),
           lastDate = shiftDate(seriesDate, 14);
         await fill(
@@ -1037,7 +1057,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
     await t.test(
       "scheduling follow-ups and multi-item planning save only their confirmed proposals",
       async () => {
-        await navigate("Dashboard");
+        await navigate("Home");
         const before = await readStored(),
           plannedDate = shiftDate(futureDate, 40);
         await command(`Schedule Speaking practice on ${plannedDate}`);
@@ -1143,7 +1163,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         });
         await navigate("Settings");
         await click(labelInput("Spoken responses"));
-        await navigate("Dashboard");
+        await navigate("Home");
         const mic = () =>
           document.querySelector<HTMLButtonElement>(".mic-button")!;
         const deliver = async (text: string, duplicate = false) => {
@@ -1244,7 +1264,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         assert.equal((await readStored()).schedules.length, count + 1);
 
         await finishSpeech();
-        await navigate("Dashboard");
+        await navigate("Home");
         const wake = labelInput("Listen for");
         const initialCount = (await readStored()).activities.length;
         const spoken = utterances.length;
@@ -1276,7 +1296,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         await command("What's next?");
         await finishSpeech();
         assert.match(document.querySelector(".mic-caption")!.textContent!, /Listening for/);
-        await navigate("History");
+        await navigate("My Day");
         await click(button("Turn off wake listening"));
         assert.equal(Recognition.instances.at(-1)?.onresult, null);
         assert.equal(overlap, false);
@@ -1310,7 +1330,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         });
         await settle();
         assert.equal((await readStored()).activities.length, 0);
-        await navigate("Schedule");
+        await navigate("My Day");
         await click(
           document.querySelector<HTMLButtonElement>(
             '[aria-label="Start College"]',
@@ -1321,7 +1341,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
             '[aria-label="Start College"]',
           )!,
         );
-        await navigate("Dashboard");
+        await navigate("Home");
         const timerLabel = () =>
           document.querySelector('[role="timer"]')?.getAttribute("aria-label");
         const refreshClock = async (time: string, event = "focus") => {
@@ -1475,7 +1495,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         assert.equal(state.activities[1].startedAt, dateAt(day, "11:00"));
         assert.equal(state.activities[1].elapsedMs, 0);
         assert.equal(state.overrides.length, 0);
-        await navigate("Schedule");
+        await navigate("My Day");
         const cards = [...document.querySelectorAll(".schedule-activity")];
         assert.match(
           cards.find((el) => el.textContent?.includes("College"))
@@ -1487,7 +1507,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
             "",
           /Running/,
         );
-        await navigate("Dashboard");
+        await navigate("Home");
         clock = dateAt(day, "11:40");
         await act(async () => {
           document.dispatchEvent(new window.Event("visibilitychange"));
@@ -1753,7 +1773,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
           getConfirmedDay(await readStored(), day, clock).totalMs,
           150 * 60000,
         );
-        await navigate("History");
+        await navigate("My Day");
         assert.equal(
           document.querySelector('[data-testid="confirmed-total"]')
             ?.textContent,
@@ -1785,7 +1805,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         );
         await act(async () => root.unmount());
         await mount();
-        await navigate("History");
+        await navigate("My Day");
         assert.equal(
           document.querySelector('[data-testid="confirmed-total"]')
             ?.textContent,
@@ -1892,7 +1912,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         assert.equal(snapshot.timeRecords?.[1].start, at("14:00"));
         assert.equal(snapshot.timeRecords?.[1].end, at("14:40"));
         assert.equal(snapshot.activities.length, 0);
-        await navigate("History");
+        await navigate("My Day");
         await select(
           document.querySelector('[aria-label="Classification for lunch"]')!,
           "necessary",
@@ -1901,7 +1921,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
           (await readStored()).timeRecords?.[1].classification,
           "necessary",
         );
-        await navigate("Dashboard");
+        await navigate("Home");
         await command("Don't disturb me for 30 minutes");
         assert.equal(loadPreferences().dndUntil, at("15:10"));
         await act(async () => root.unmount());
@@ -1949,7 +1969,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         await click(button("Pause proactive reminders"));
         assert.equal(loadPreferences().dndUntil, at("17:00"));
         await click(button("End Do Not Disturb"));
-        await navigate("Dashboard");
+        await navigate("Home");
         const spoken: string[] = [];
         const beforeSpokenCheckIn = recognition.instances.length;
         const synth = window.speechSynthesis;

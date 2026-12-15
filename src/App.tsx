@@ -4,13 +4,7 @@ import {
   Bell,
   CalendarDays,
   Check,
-  ChevronRight,
-  CircleHelp,
   Clock3,
-  History as HistoryIcon,
-  LayoutDashboard,
-  Leaf,
-  Menu,
   Moon,
   Settings as SettingsIcon,
   ShieldCheck,
@@ -99,13 +93,7 @@ import {
   type AccountabilityPrompt,
 } from "./lib/accountability";
 
-type Page = "Dashboard" | "Schedule" | "History" | "Settings";
-const navigation = [
-  { name: "Dashboard" as Page, icon: LayoutDashboard },
-  { name: "Schedule" as Page, icon: CalendarDays },
-  { name: "History" as Page, icon: HistoryIcon },
-  { name: "Settings" as Page, icon: SettingsIcon },
-];
+type Page = "Dashboard" | "Schedule" | "Settings";
 type Preview = {
   drafts: ScheduleDraft[];
   choices: Record<string, { action: "move" | "skip" | "keep"; time?: string }>;
@@ -157,7 +145,6 @@ export default function App() {
   const [expiredId, setExpiredId] = useState<string | null>(null);
   const announced = useRef(new Set<string>());
   const [reminderKeys, setReminderKeys] = useState<string[]>([]);
-  const [mobileMenu, setMobileMenu] = useState(false);
   const commandRef = useRef<(text: string, byVoice?: boolean) => void>(
     () => {},
   );
@@ -410,7 +397,6 @@ export default function App() {
   const navigate = (name: Page) => {
     if (name !== page && conversationRef.current.pending) cancelQuestion();
     setPage(name);
-    setMobileMenu(false);
   };
   const today = localDate(now);
   const pendingReport = data
@@ -582,7 +568,7 @@ export default function App() {
       case "accountability-record":
         try {
           commit((d) => confirmAccountabilityGap(d, cmd, Date.now()));
-          say(`Recorded ${cmd.name} in History.`);
+          say(`Recorded ${cmd.name} in My Day.`);
         } catch (error) {
           say((error as Error).message);
         }
@@ -941,81 +927,35 @@ export default function App() {
       </div>
     );
   return (
-    <div className="app-shell">
-      <aside className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}>
-        <a
-          className="brand"
-          href="#dashboard"
-          onClick={(e) => {
-            e.preventDefault();
-            navigate("Dashboard");
-          }}
-        >
-          <div className="brand-mark">✳</div>
-          <div>
-            <strong>
-              Sobs<span>Assistant</span>
-            </strong>
-            <small>MAKE TIME YOUR OWN</small>
-          </div>
-        </a>
-        <div className="workspace-label">YOUR EVERYDAY SPACE</div>
-        <nav aria-label="Main navigation">
-          {navigation.map(({ name, icon: Icon }) => (
+    <div className="voice-shell">
+      <div className="workspace">
+        <header className="compact-header">
+          <nav aria-label="Main navigation">
             <button
-              className={`nav-item ${page === name ? "active" : ""}`}
-              onClick={() => navigate(name)}
-              key={name}
-              aria-current={page === name ? "page" : undefined}
+              className="home-link"
+              onClick={() => navigate("Dashboard")}
+              aria-current={page === "Dashboard" ? "page" : undefined}
             >
-              <Icon size={19} />
-              <span>{name}</span>
-              {page === name && <span className="nav-active-dot" />}
+              <span aria-hidden="true">✳</span> Sobs
             </button>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="sidebar-note">
-            <div className="leaf-icon">
-              <Leaf size={21} />
-            </div>
-            <strong>A calmer kind of productive.</strong>
-            <p>
-              Make a plan. Find your focus.
-              <br />
-              Leave a little room to breathe.
-            </p>
-          </div>
-          <button className="sidebar-help" onClick={() => setHelp(true)}>
-            <CircleHelp size={17} /> A little help <ChevronRight size={15} />
-          </button>
-          <div className="local-status">
-            <span className="status-dot" /> Local. Private. Just yours.
-          </div>
-        </div>
-      </aside>
-      {mobileMenu && (
-        <button
-          className="mobile-scrim"
-          onClick={() => setMobileMenu(false)}
-          aria-label="Close navigation"
-        />
-      )}
-      <div className="main-shell">
-        <header className="topbar">
-          <div className="breadcrumbs">
             <button
-              className="icon-button mobile-menu"
-              onClick={() => setMobileMenu(!mobileMenu)}
-              aria-label="Open navigation"
+              className="icon-button"
+              title="My Day"
+              aria-label="My Day"
+              aria-current={page === "Schedule" ? "page" : undefined}
+              onClick={() => navigate("Schedule")}
             >
-              <Menu size={21} />
+              <CalendarDays size={20} />
             </button>
-            <span>Your space</span>
-            <ChevronRight size={14} />
-            <strong>{page}</strong>
-          </div>
-          <div className="topbar-right">
+            <button
+              className="icon-button"
+              title="Settings"
+              aria-label="Settings"
+              aria-current={page === "Settings" ? "page" : undefined}
+              onClick={() => navigate("Settings")}
+            >
+              <SettingsIcon size={20} />
+            </button>
             {speech.speaking && (
               <button
                 className="button secondary stop-speaking"
@@ -1024,14 +964,6 @@ export default function App() {
                 <Square size={13} /> Stop speaking
               </button>
             )}
-            <span className="topbar-date">
-              {new Date(now).toLocaleDateString(undefined, {
-                weekday: "short",
-                month: "short",
-                day: "numeric",
-              })}
-            </span>
-            <span className="topbar-divider" />
             <button
               className="icon-button"
               aria-label="Toggle light or dark mode"
@@ -1050,12 +982,9 @@ export default function App() {
                 <Moon size={18} />
               )}
             </button>
-            <div className="profile-badge" title="Your personal space">
-              B
-            </div>
-          </div>
+          </nav>
         </header>
-        <main className="main-content">
+        <main className="workspace-content">
           {page !== "Dashboard" && speech.wakeEnabled && (
             <div className="assistant-response">
               <p role="status">{speech.speaking ? "Speaking…" : speech.micStatus}</p>
@@ -1349,22 +1278,21 @@ export default function App() {
               onStart={startScheduled}
               date={date}
               onDateChange={setDate}
-              planningStart={planningStart}
-              onPlanningStartHandled={() => setPlanningStart(undefined)}
-            />
-          )}
-          {page === "History" && (
-            <History
-              data={data}
-              onChange={commit}
-              date={date}
-              onDateChange={setDate}
-              now={now}
-              onReport={openReport}
               onReview={() => {
                 setReview(true);
                 speech.speak(reviewText(data, date, now));
               }}
+              planningStart={planningStart}
+              onPlanningStartHandled={() => setPlanningStart(undefined)}
+            />
+          )}
+          {page === "Schedule" && (
+            <History
+              data={data}
+              onChange={commit}
+              date={date}
+              now={now}
+              onReport={openReport}
             />
           )}
           {page === "Settings" && (
@@ -1419,22 +1347,8 @@ export default function App() {
               <ShieldCheck size={13} />{" "}
               {saved ? "Saved on this device" : "Saving your changes…"}
             </span>
-            <span>A little focus. A little more life.</span>
           </footer>
         </main>
-        <nav className="bottom-nav" aria-label="Mobile navigation">
-          {navigation.map(({ name, icon: Icon }) => (
-            <button
-              className={page === name ? "active" : ""}
-              key={name}
-              onClick={() => navigate(name)}
-              aria-current={page === name ? "page" : undefined}
-            >
-              <Icon size={20} />
-              <span>{name}</span>
-            </button>
-          ))}
-        </nav>
       </div>
       {newActivity && (
         <Modal
@@ -1612,7 +1526,7 @@ export default function App() {
           onClose={() => setHelp(false)}
         >
           <p className="modal-intro">
-            Tap the mic or type on the dashboard. For hands-free commands, turn
+            Tap the mic or type on the home screen. For hands-free commands, turn
             on Listen for “Sobs” and keep this tab visible. Say “Sobs” and wait
             for the prompt, or say “Sobs, start a 30-minute timer” in one go.
           </p>
