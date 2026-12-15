@@ -73,10 +73,14 @@ export interface ScheduleItem {
   weekdays: number[];
   categoryId: string;
   fixed: boolean;
+  /** Zero minutes is reserved for explicit start-only reminders. */
+  startOnly?: boolean;
+  remindBeforeMin?: number;
   endDate?: string;
   endTime?: string;
 }
 export interface OccurrenceOverride {
+  remindBeforeMin?: number;
   key: string;
   skipped?: boolean;
   startTime?: string;
@@ -98,7 +102,19 @@ export interface ReminderState {
   confirmedStartAt?: number;
   confirmedEndAt?: number;
 }
+export interface ReviewEntry {
+  id: string;
+  end: string;
+  weekly: boolean;
+  at: number;
+  brief: string;
+  detail: string;
+  notes: string[];
+  priorities: {date:string; text:string}[];
+  asked: boolean;
+}
 export interface AppData {
+  reviews?: ReviewEntry[];
   version: 1;
   activities: Activity[];
   schedules: ScheduleItem[];

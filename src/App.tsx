@@ -1,3 +1,15 @@
+import ReviewDialog from "./components/ReviewDialog";
+import {
+  reviewDue,
+  openReview,
+  saveReview,
+  reviewAnswer,
+  carryDraft,
+  reviewRequest,
+  words,
+  type ReviewRequest,
+  type ReviewSession,
+} from "./lib/review";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -50,8 +62,7 @@ import {
 } from "./lib/timer";
 import {
   conflictsFor,
-  dailyPlannedMs,
-  dateAt,
+  shiftDate,
   findDraftConflicts,
   formatTime,
   getDailyPlan,
@@ -65,7 +76,7 @@ import {
   validateScheduleDrafts,
 } from "./lib/schedule";
 import { formatDuration } from "./lib/history";
-import { getConfirmedDay, getPendingReports } from "./lib/tracking";
+import { getPendingReports } from "./lib/tracking";
 import {
   emptyConversation,
   expireConversation,
@@ -126,7 +137,7 @@ export default function App() {
   const lastPrompt = useRef<AccountabilityPrompt | undefined>(undefined);
   const lastAnnouncement = useRef(-Infinity);
   const [help, setHelp] = useState(false);
-  const [review, setReview] = useState(false);
+  const [review, setReview] = useState<ReviewSession | null>(null);
   const [newActivity, setNewActivity] = useState(false);
   const [activityName, setActivityName] = useState("");
   const [minutes, setMinutes] = useState("25");
@@ -357,6 +368,7 @@ export default function App() {
             first.name,
             now,
             first.start,
+            first.durationMin === 0,
           );
           updateConversation(question.state);
           say(question.question!, true, voiceUsedThisSession.current);
@@ -375,15 +387,13 @@ export default function App() {
       }
     }
     if (
-      prefs.reviewEnabled &&
-      !conversationRef.current.pending &&
-      prefs.lastReviewDate !== localDate(now) &&
-      now >= dateAt(localDate(now), prefs.reviewTime)
+      reviewDue(prefs, now) &&
+      !review &&
+      !document.hidden &&
+      !document.querySelector("dialog[open]") &&
+      !conversationRef.current.pending
     ) {
-      changePreferences({ ...prefs, lastReviewDate: localDate(now) });
-      setDate(localDate(now));
-      setReview(true);
-      say(reviewText(dataRef.current, localDate(now), now));
+      beginReview(localDate(now));
     }
   }, [
     now,
@@ -467,6 +477,10 @@ export default function App() {
     setReminderKeys((keys) => keys.filter((k) => k !== o.key));
   };
   const acceptReminder = (o: Occurrence) => {
+    if(!o.durationMin){
+      say("This is a start-only reminder. Set a duration to start a timer.");
+      return;
+    }
     const at = Date.now();
     if (o.start <= at) {
       startScheduled(o);
@@ -494,16 +508,103 @@ export default function App() {
         : `Finished ${a.name}.`);
     }
   };
-  const reviewToday = () => {
-    setDate(today);
-    setReview(true);
-    say(reviewText(dataRef.current, today, Date.now()));
-  };
+  function beginReview(
+    end: string,
+    request: ReviewRequest = { weekly: false, detailed: false, language: "en" },
+    voice = false,
+  ) {
+    const at = Date.now();
+    if (end > localDate(at)) {
+      say("Choose today or a previous date to review.");
+      return;
+    }
+    if (
+      !request.weekly &&
+      end === localDate(at) &&
+      reviewDue(prefsRef.current, at)
+    )
+      changePreferences({ ...prefsRef.current, lastReviewDate: end });
+    const session = openReview(dataRef.current, end, request, at);
+    setReview(session);
+    commit((d) => saveReview(d, session.entry));
+    say(
+      [
+        session.entry.brief,
+        request.detailed ? session.entry.detail : "",
+        session.prompt,
+      ]
+        .filter(Boolean)
+        .join(" "),
+      false,
+      voice && !!session.prompt,
+    );
+  }
+  function closeReview() {
+    setReview(null);
+    speech.stopListening();
+    speech.stopSpeaking();
+  }
+  function previewReviewTask(draft: ScheduleDraft | null) {
+    if (!draft) {
+      if (review)
+        setReview({
+          ...review,
+          prompt: words(
+            review.language,
+            "Choose a different time or check the current plan.",
+            "Doosra waqt chunein.",
+            "دوسرا وقت منتخب کریں۔",
+          ),
+          stage: "idle",
+        });
+      return;
+    }
+    closeReview();
+    setPreview({
+      drafts: [draft],
+      choices: {},
+      message:
+        "Plan another session tomorrow? The original record stays in your history.",
+    });
+    setPreviewError("");
+    say("Review the proposed session and confirm to schedule it.");
+  }
+  function answerReview(text: string, typed: boolean) {
+    if (!review) return false;
+    const result = reviewAnswer(
+      review,
+      text,
+      dataRef.current,
+      Date.now(),
+      typed,
+    );
+    if (!result) return false;
+    if ("draft" in result) {
+      previewReviewTask(result.draft);
+      return true;
+    }
+    if (result.entry !== review.entry)
+      commit((d) => saveReview(d, result.entry));
+    setReview(result);
+    if (result.prompt)
+      say(result.prompt, false, !typed && result.stage !== "idle");
+    else if (result.detailed) say(result.entry.detail);
+    return true;
+  }
   commandRef.current = (text: string, byVoice = false) => {
     if (byVoice) voiceUsedThisSession.current = true;
     refreshRef.current();
     speech.stopSpeaking();
     speech.stopListening();
+    if (review && !conversationRef.current.pending) {
+      const reply = text.trim().replace(/^sobs[, ]+/i, "");
+      if (/^(done|close|cancel|bas|بند کرو)$/i.test(reply)) {
+        closeReview();
+        return;
+      }
+      if (!reviewRequest(reply) && answerReview(reply, false)) return;
+      closeReview();
+    }
     setLastCommand(text.trim());
     const d = dataRef.current;
     const current =
@@ -726,7 +827,7 @@ export default function App() {
         const o = nextScheduledOccurrence(d, Date.now());
         say(
           o
-            ? `Next is ${o.name} at ${formatTime(o.start)}, for ${o.durationMin} minutes.`
+            ? `Next is ${o.name} at ${formatTime(o.start)}${o.durationMin ? `, for ${o.durationMin} minutes` : ""}.`
             : "You have nothing else scheduled today.",
         );
         break;
@@ -743,7 +844,14 @@ export default function App() {
         break;
       }
       case "review":
-        reviewToday();
+        beginReview(today, undefined, byVoice);
+        break;
+      case "period-review":
+        beginReview(
+          cmd.request.yesterday ? shiftDate(today, -1) : today,
+          cmd.request,
+          byVoice,
+        );
         break;
       case "plan":
         setPlanningStart({
@@ -861,7 +969,7 @@ export default function App() {
         o.key === key &&
         !o.completed &&
         !data?.activities.some((a) => a.scheduleKey === key) &&
-        o.start - preferences.upcomingMinutes * 60000 <= now,
+        o.start - (o.remindBeforeMin ?? preferences.upcomingMinutes) * 60000 <= now,
     );
     return o
       ? [{ ...o, accepted: delivery?.confirmedStartAt !== undefined }]
@@ -1039,13 +1147,13 @@ export default function App() {
                   : {o.name}
                 </strong>
                 <p>
-                  {o.accepted
+                  {o.durationMin===0 ? `Reminder at ${formatTime(o.start)}` : o.accepted
                     ? `Starts at ${formatTime(o.start)}. Your current activity will pause then.`
                     : `${formatTime(o.start)} · ${o.durationMin} minutes. Ready to start${o.start > now ? " then" : ""}? Your current timer will pause${o.start > now ? " at that time" : ""}.`}
                 </p>
               </div>
               <div className="banner-actions">
-                <button
+                {o.durationMin>0 && <button
                   className="button primary"
                   onClick={() =>
                     o.accepted ? startScheduled(o) : acceptReminder(o)
@@ -1056,7 +1164,7 @@ export default function App() {
                     : o.start > now
                       ? `Start at ${formatTime(o.start)}`
                       : "Start"}
-                </button>
+                </button>}
                 <button
                   className="button secondary"
                   onClick={() => snooze(o.key)}
@@ -1289,10 +1397,9 @@ export default function App() {
               onStart={startScheduled}
               date={date}
               onDateChange={setDate}
-              onReview={() => {
-                setReview(true);
-                speech.speak(reviewText(data, date, now));
-              }}
+              onReview={(weekly) =>
+                beginReview(date, { weekly, detailed: false, language: "en" })
+              }
               planningStart={planningStart}
               onPlanningStartHandled={() => setPlanningStart(undefined)}
             />
@@ -1575,23 +1682,27 @@ export default function App() {
         </Modal>
       )}
       {review && (
-        <Modal
-          title={`Your day · ${new Date(date + "T12:00").toLocaleDateString(undefined, { month: "long", day: "numeric" })}`}
-          onClose={() => setReview(false)}
-        >
-          <DailyReview data={data} date={date} now={now} />
-          <div className="modal-actions">
-            <button
-              className="button secondary"
-              onClick={() => speech.speak(reviewText(data, date, now))}
-            >
-              <Volume2 size={16} /> Read aloud
-            </button>
-            <button className="button primary" onClick={() => setReview(false)}>
-              All right <Check size={16} />
-            </button>
-          </div>
-        </Modal>
+        <ReviewDialog
+          key={review.entry.id}
+          session={review}
+          history={data.reviews ?? []}
+          close={closeReview}
+          respond={(text) => answerReview(text, true)}
+          read={(text) => speech.speak(text)}
+          listen={
+            speech.supported
+              ? speech.listening
+                ? speech.stopListening
+                : speech.startListening
+              : undefined
+          }
+          listening={speech.listening}
+          carry={(key, time) =>
+            previewReviewTask(
+              carryDraft(dataRef.current, key, Date.now(), time),
+            )
+          }
+        />
       )}
       {preview && (
         <Modal
@@ -1780,81 +1891,4 @@ function spokenTime(ms: number) {
   return minutes
     ? `${minutes} minute${minutes === 1 ? "" : "s"}`
     : `${seconds} second${seconds === 1 ? "" : "s"}`;
-}
-
-function reviewText(data: AppData, date: string, now: number) {
-  const s = getConfirmedDay(data, date, now);
-  const planned = getDailyPlan(data, date).occurrences;
-  const completed = planned.filter((o) => o.completed).length;
-  return `Boss, you confirmed ${formatDuration(s.totalMs)} of actual time, including ${formatDuration(s.unplannedMs)} outside the plan. ${formatDuration(s.unconfirmedMs)} is unconfirmed and ${formatDuration(s.untrackedMs)} is untracked. ${completed} scheduled tasks marked completed and ${planned.length - completed} unfinished. You planned ${formatDuration(dailyPlannedMs(data, date))}.${
-    s.categories.some((c) => c.durationMs > 0)
-      ? " Time by category: " +
-        s.categories
-          .filter((c) => c.durationMs > 0)
-          .map((c) => `${c.name}, ${formatDuration(c.durationMs)}`)
-          .join("; ") +
-        "."
-      : ""
-  }`;
-}
-function DailyReview({
-  data,
-  date,
-  now,
-}: {
-  data: AppData;
-  date: string;
-  now: number;
-}) {
-  const s = getConfirmedDay(data, date, now);
-  const plan = getDailyPlan(data, date).occurrences;
-  return (
-    <div className="daily-review">
-      <div className="review-total">
-        <span>Confirmed tracked time</span>
-        <strong>{formatDuration(s.totalMs)}</strong>
-        <p>
-          {formatDuration(dailyPlannedMs(data, date))} planned ·{" "}
-          {formatDuration(s.unplannedMs)} unplanned actual time
-        </p>
-      </div>
-      <div className="review-counts">
-        <div>
-          <Check size={18} />
-          <strong>{plan.filter((o) => o.completed).length}</strong>
-          <span>tasks completed</span>
-        </div>
-        <div>
-          <Clock3 size={18} />
-          <strong>{plan.filter((o) => !o.completed).length}</strong>
-          <span>tasks unfinished</span>
-        </div>
-      </div>
-      {s.categories
-        .filter((c) => c.durationMs > 0)
-        .map((c) => (
-          <div className="category-total" key={c.id}>
-            <span className="category-dot" style={{ background: c.color }} />
-            <span>{c.name}</span>
-            <strong>{formatDuration(c.durationMs)}</strong>
-          </div>
-        ))}
-      {plan.filter((o) => !o.completed).length > 0 && (
-        <div className="review-unfinished">
-          <strong>Still pending</strong>
-          <p>
-            {plan
-              .filter((o) => !o.completed)
-              .map((o) => o.name)
-              .join(" · ")}
-          </p>
-        </div>
-      )}
-      <p className="field-help">
-        {formatDuration(s.unconfirmedMs)} unconfirmed timer time ·{" "}
-        {formatDuration(s.untrackedMs)} untracked time. Only confirmed reports
-        contribute to the actual total. Task completion is separate.
-      </p>
-    </div>
-  );
 }

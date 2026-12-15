@@ -1,5 +1,10 @@
 import type { AppData, Occurrence, Preferences } from "../types";
-import { getDailyPlan, localDate, occurrencesForDate } from "./schedule.ts";
+import {
+  getDailyPlan,
+  localDate,
+  occurrencesForDate,
+  shiftDate,
+} from "./schedule.ts";
 import { reconcileScheduledResumes, startScheduledActivity } from "./timer.ts";
 
 export const REMINDER_REPEAT_MS = 5 * 60_000;
@@ -15,6 +20,7 @@ export function confirmScheduledStart(
   );
   if (
     !current ||
+    !current.durationMin ||
     current.completed ||
     current.start !== occurrence.start ||
     current.end !== occurrence.end
@@ -91,11 +97,16 @@ export function getDueReminders(
 ): Occurrence[] {
   if (!preferences.remindersEnabled) return [];
   const today = localDate(now);
-  const occurrences = getDailyPlan(data, today).occurrences;
+  const occurrences = [
+    ...getDailyPlan(data, today).occurrences,
+    ...occurrencesForDate(data, shiftDate(today, 1)),
+  ];
   return occurrences.filter((item) => {
     if (
       item.completed ||
-      item.start - preferences.upcomingMinutes * 60_000 > now
+      item.start -
+        (item.remindBeforeMin ?? preferences.upcomingMinutes) * 60_000 >
+        now
     )
       return false;
     if (
@@ -128,7 +139,16 @@ export function markRemindersDelivered(
     ...data,
     reminders: [
       ...data.reminders.filter((reminder) => !keys.has(reminder.key)),
-      ...[...keys].map((key) => ({ key, nextAt: now + REMINDER_REPEAT_MS })),
+      ...[...keys].map((key) => {
+        const item = occurrences.find((o) => o.key === key)!;
+        return {
+          key,
+          nextAt:
+            item.start > now && item.remindBeforeMin !== undefined
+              ? item.start
+              : now + REMINDER_REPEAT_MS,
+        };
+      }),
     ],
   };
 }

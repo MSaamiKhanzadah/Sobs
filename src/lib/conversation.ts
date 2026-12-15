@@ -1,3 +1,4 @@
+import { reviewRequest, type ReviewRequest } from "./review.ts";
 import type { Activity, AppData } from "../types";
 import { normalizeCasualCommand } from "./casual-commands.ts";
 import { resolveRetrospective } from "./retrospective.ts";
@@ -46,11 +47,13 @@ export type PendingQuestion =
     });
 
 export interface ConversationState {
+  recentSchedule?: { key: string; at: number };
   pending: PendingQuestion | null;
   recentTimer: { activityId: string; at: number } | null;
 }
 export type ConversationCommand =
   | Command
+  | {type:"period-review"; request:ReviewRequest}
   | AccountabilityCommand
   | { type: "schedule-apply"; proposal: ScheduleProposal }
   | { type: "scheduled-start"; key: string }
@@ -273,6 +276,8 @@ export function resolveConversation(
   const active = expireConversation(previous, env.now);
   const state: ConversationState = { ...active, pending: null };
   let text = normalizeCasualCommand(normalizeInput(input, env.assistantName));
+  const request=reviewRequest(text);
+  if(request)return {state,command:{type:"period-review",request}};
   const report = resolveRetrospective(text, active, env.data, env.now, CONVERSATION_TIMEOUT_MS);
   if (report) return report;
   const accountability = resolveAccountability(

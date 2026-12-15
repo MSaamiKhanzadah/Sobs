@@ -548,9 +548,20 @@ function validateData(value: unknown): AppData {
         durationMin: numberValue(
           schedule.durationMin,
           "schedule duration",
-          1,
-          1440,
+          schedule.startOnly === true ? 0 : 1,
+          schedule.startOnly === true ? 0 : 1440,
         ),
+        ...(schedule.startOnly === true ? { startOnly: true } : {}),
+        ...(schedule.remindBeforeMin !== undefined
+          ? {
+              remindBeforeMin: numberValue(
+                schedule.remindBeforeMin,
+                "advance reminder",
+                0,
+                1440,
+              ),
+            }
+          : {}),
         repeat,
         weekdays,
         categoryId: categoryValue(schedule.categoryId),
@@ -571,6 +582,16 @@ function validateData(value: unknown): AppData {
         key: textValue(override.key, "occurrence key", 200),
         ...(override.skipped !== undefined
           ? { skipped: bool(override.skipped, "skipped") }
+          : {}),
+        ...(override.remindBeforeMin !== undefined
+          ? {
+              remindBeforeMin: numberValue(
+                override.remindBeforeMin,
+                "changed reminder",
+                0,
+                1440,
+              ),
+            }
           : {}),
         ...(override.completed !== undefined
           ? { completed: bool(override.completed, "completed") }
@@ -758,6 +779,40 @@ function validateData(value: unknown): AppData {
     categories,
     categoryMemory,
     reminders,
+    ...(input.reviews !== undefined
+      ? {
+          reviews: unique(
+            list(input.reviews, "reviews").map((value) => {
+              const r = object(value, "review");
+              const end = dateValue(r.end, "review date");
+              const weekly = bool(r.weekly, "weekly review");
+              const id = (weekly ? "week/" : "day/") + end;
+              if (r.id !== id) fail("Invalid review identifier.");
+              return {
+                id,
+                end,
+                weekly,
+                at: timestampValue(r.at, "review timestamp"),
+                asked: bool(r.asked, "review prompt"),
+                brief: textValue(r.brief, "review summary", 5000),
+                detail: textValue(r.detail, "review details", 1000000),
+                notes: list(r.notes, "reflections").map((n) =>
+                  textValue(n, "reflection", 500),
+                ),
+                priorities: list(r.priorities, "priorities").map((v) => {
+                  const priority = object(v, "priority");
+                  return {
+                    date: dateValue(priority.date, "priority date"),
+                    text: textValue(priority.text, "priority", 500),
+                  };
+                }),
+              };
+            }),
+            (r) => r.id,
+            "reviews",
+          ),
+        }
+      : {}),
     ...(timeRecords !== undefined ? { timeRecords } : {}),
     ...(activityReports !== undefined ? { activityReports } : {}),
     ...(accountability !== undefined ? { accountability } : {}),
