@@ -1,5 +1,6 @@
 import type { Activity, AppData } from "../types";
 import { normalizeCasualCommand } from "./casual-commands.ts";
+import { resolveRetrospective } from "./retrospective.ts";
 import {
   resolveScheduling,
   type ScheduleContext,
@@ -25,11 +26,12 @@ interface PendingBase {
   expiresAt: number;
 }
 export type PendingQuestion =
+  | (PendingBase & { kind: "retrospective"; name: string; start?: number; end: number })
   | (PendingBase & { kind: "accountability"; context: AccountabilityContext })
   | (PendingBase & { kind: "schedule"; context: ScheduleContext })
   | (PendingBase & { kind: "duration"; name: string })
   | (PendingBase & { kind: "finish"; activityId: string })
-  | (PendingBase & { kind: "resume-choice"; activityIds: string[] })
+  | (PendingBase & { kind: "resume-choice" | "finish-choice"; activityIds: string[] })
   | (PendingBase & { kind: "correction-duration"; activityId: string })
   | (PendingBase & {
       kind: "adjustment-duration";
@@ -153,6 +155,8 @@ function tokens(value: string): string[] {
     .map((w) => (w.endsWith("ing") && w.length > 5 ? w.slice(0, -3) : w));
 }
 function matchingActivities(activities: Activity[], name: string): Activity[] {
+  const exact = activities.filter((a) => a.name.toLowerCase() === name.toLowerCase());
+  if (exact.length) return exact;
   const requested = tokens(name);
   return requested.length
     ? activities.filter((a) => {
@@ -174,6 +178,23 @@ function ask(
 function reply(state: ConversationState, text: string): ConversationResult {
   return { state, command: null, reply: text };
 }
+
+function trackNow(state: ConversationState, data: AppData, name: string): ConversationResult {
+  const matches = data.activities.filter((a) =>
+    (a.status === "running" || a.status === "paused") &&
+    a.name.toLowerCase() === name.toLowerCase(),
+  );
+  if (matches.some((a) => a.status === "running")) return reply(state, "Already tracking that.");
+  if (matches.length > 1)
+    return reply(state, "Several sessions match. Pick one in Saved for later.");
+  return {
+    state,
+    command: matches.length
+      ? { type: "resume-id", activityId: matches[0].id }
+      : { type: "start", name },
+  };
+}
+
 function durationAnswer(
   text: string,
   allowUnitlessMinutes = false,
@@ -253,6 +274,8 @@ export function resolveConversation(
   const active = expireConversation(previous, env.now);
   const state: ConversationState = { ...active, pending: null };
   let text = normalizeCasualCommand(normalizeInput(input, env.assistantName));
+  const report = resolveRetrospective(text, active, env.data, env.now, CONVERSATION_TIMEOUT_MS);
+  if (report) return report;
   const accountability = resolveAccountability(
     text,
     active,
@@ -284,16 +307,11 @@ export function resolveConversation(
   if (no && pending) return reply(state, "Okay, left unchanged.");
   if (
     pending?.kind === "duration" &&
-    /^(?:i (?:do not|don't) know|(?:i'm |i am )?(?:not sure|unsure)|open[- ]ended)$/i.test(
+    /^(?:i (?:do not|don't) know|(?:i'm |i am )?(?:not sure|unsure)|open[- ]ended|no timer|just (?:start|track)(?: it)?|pata nahi)$/i.test(
       text,
     )
   ) {
-    return ask(state, {
-      ...pending,
-      expiresAt,
-      question:
-        "How long should I set the timer for? You can add more time later.",
-    });
+    return trackNow(state, env.data, pending.name);
   }
   if (pending?.kind === "finish" && yes) {
     const target = env.data.activities.find(
@@ -401,16 +419,53 @@ export function resolveConversation(
   const adjustment = parseTimerAdjustment(text);
   if (adjustment) return resolveAdjustment(state, adjustment, env);
 
-  // Remove an intention phrase only from an explicit activity start, not from arbitrary speech.
-  const startText = text
-    .replace(/^i(?:'m| am)\s+(?:going to|gonna|about to)\s+/i, "Start ")
-    .replace(
-      /^(stop|finish|end|complete)\s+(?:(?:my|the|this)\s+)?current\s+(timer|activity|session)$/i,
-      "$1 $2",
+  const parsed = parseCommand(text, new Date(env.now));
+  const running = env.data.activities.find((a) => a.status === "running");
+  // A short choice like “practice” can also be a verb. Resolve it against the offered IDs first.
+  let selectedFinish: Activity | undefined;
+  if (pending && "activityIds" in pending &&
+      (parsed.type === "clarify" ||
+        (parsed.type === "start" && !parsed.durationMin && parsed.name === text))) {
+    const available = env.data.activities.filter((a) =>
+      pending.activityIds.includes(a.id) &&
+      (pending.kind === "resume-choice" ? a.status === "paused" : a.status !== "finished"),
     );
-  const parsed = parseCommand(startText, new Date(env.now));
-  if (parsed.type === "finish") {
-    const target = currentActivity(env.data);
+    const matches = matchingActivities(available, text);
+    if (matches.length > 1)
+      return ask(state, {
+        ...pending,
+        question: `Which one, ${matches.map((a) => a.name).join(" or ")}?`,
+        activityIds: matches.map((a) => a.id),
+        expiresAt,
+      });
+    if (matches.length === 1) {
+      if (pending.kind === "adjustment-target")
+        return resolveAdjustment(state, pending, env, matches[0]);
+      if (pending.kind === "resume-choice")
+        return { state, command: { type: "resume-id", activityId: matches[0].id } };
+      selectedFinish = matches[0];
+    }
+  }
+  if (!selectedFinish && parsed.type === "start" && parsed.durationMin === undefined)
+    return trackNow(state, env.data, parsed.name);
+  if (parsed.type === "finish" || selectedFinish) {
+    const name = parsed.type === "finish" ? parsed.name : undefined;
+    const available = env.data.activities.filter((a) => a.status !== "finished");
+    const matches = name ? matchingActivities(available, name) : [];
+    if (name && !matches.length) return reply(state, "I can't find that activity.");
+    if (matches.length > 1)
+      return ask(state, {
+        kind: "finish-choice",
+        activityIds: matches.map((a) => a.id),
+        question: `Which did you finish, ${matches.map((a) => a.name).join(" or ")}?`,
+        expiresAt,
+      });
+    const target = selectedFinish ?? matches[0] ?? currentActivity(env.data);
+    if (target?.mode === "elapsed" && target === running)
+      return {
+        state: { ...state, recentTimer: null },
+        command: { type: "finish-confirmed", activityId: target.id },
+      };
     return target
       ? ask(state, {
           kind: "finish",
@@ -421,6 +476,8 @@ export function resolveConversation(
       : reply(state, "There isn't an activity to finish.");
   }
   if (parsed.type === "resume") {
+    if (running && (!parsed.name || running.name.toLowerCase() === parsed.name.toLowerCase()))
+      return reply(state, "Already tracking that.");
     const available = pausedActivities(env.data);
     const previousActivity =
       !!parsed.name &&
@@ -460,39 +517,6 @@ export function resolveConversation(
   }
   if (parsed.type !== "clarify") return { state, command: parsed };
 
-  if (pending?.kind === "adjustment-target") {
-    const available = env.data.activities.filter(
-      (a) => pending.activityIds.includes(a.id) && a.status !== "finished",
-    );
-    const matches = matchingActivities(available, text);
-    if (matches.length === 1)
-      return resolveAdjustment(state, pending, env, matches[0]);
-    if (matches.length > 1)
-      return ask(state, {
-        ...pending,
-        question: `Which one: ${matches.map((a) => a.name).join(" or ")}?`,
-        expiresAt,
-      });
-  }
-
-  if (pending?.kind === "resume-choice") {
-    const available = env.data.activities.filter(
-      (a) => pending.activityIds.includes(a.id) && a.status === "paused",
-    );
-    const matches = matchingActivities(available, text);
-    if (matches.length === 1)
-      return {
-        state,
-        command: { type: "resume-id", activityId: matches[0].id },
-      };
-    if (matches.length > 1)
-      return ask(state, {
-        ...pending,
-        question: `Which one: ${matches.map((a) => a.name).join(" or ")}?`,
-        activityIds: matches.map((a) => a.id),
-        expiresAt,
-      });
-  }
   const checkInName =
     pending?.kind === "accountability" &&
     pending.context.stage === "check-in" &&
@@ -503,7 +527,11 @@ export function resolveConversation(
     !looksLikeDuration(text)
       ? text.replace(/^(?:i'm |i am )?(?:at |doing )/i, "")
       : null;
-  const name = missingDurationName(text) ?? checkInName;
+  const name = missingDurationName(text);
+  if (!name && checkInName &&
+      (/^(?:lunch|breakfast|dinner|rest|break|padhai|kaam|gym|school|college|office|work|homework|class|meeting|prayer|namaz)$/i.test(checkInName) ||
+       env.data.activities.some((a) => a.name.toLowerCase() === checkInName.toLowerCase())))
+    return trackNow(state, env.data, checkInName);
   if (name) {
     const description = name.replace(
       /^(studying|reading|watching|working|learning|writing|coding|practicing)\b/i,

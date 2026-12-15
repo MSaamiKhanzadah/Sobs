@@ -41,6 +41,8 @@ export function prepareAssistantTurn(
     nextConversation: preserveQuestion ? previous : result.state,
     listenForQuestion:
       byVoice ||
-      !(answeringCheckIn || result.state.pending?.kind === "accountability"),
+      !(answeringCheckIn ||
+        result.state.pending?.kind === "accountability" ||
+        result.state.pending?.kind === "retrospective"),
   };
 }

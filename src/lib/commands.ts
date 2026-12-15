@@ -3,12 +3,12 @@ import { normalizeCasualCommand } from "./casual-commands.ts";
 
 /** Language-specific parsing is isolated here so another locale can be added without changing timer behavior. */
 export type Command =
-  | { type: "start"; name: string; durationMin: number }
+  | { type: "start"; name: string; durationMin?: number }
   | { type: "pause" }
   | { type: "resume"; name?: string }
   | { type: "extend"; minutes: number }
   | { type: "set-duration"; durationMin: number }
-  | { type: "finish" }
+  | { type: "finish"; name?: string }
   | { type: "current" }
   | { type: "next" }
   | { type: "schedule" }
@@ -186,26 +186,42 @@ export function parseTimerAdjustment(
 /** Accept explicit starts and bounded imperative verbs, not activity keywords in arbitrary sentences. */
 export function parseActivityRequest(
   text: string,
-): { name: string; duration?: string } | null {
+): { name: string; duration?: string; needsDuration?: boolean } | null {
+  const future = /^i(?:'m| am) (?:going to|gonna|about to) |^i(?:'ll| will| want to| would like to) /i.test(text);
   const normalized = text
+    .replace(/^(?:now[, ]+|let's |i (?:just )?started )/i, (prefix) =>
+      /^i /i.test(prefix) ? "Start " : "")
+    .replace(/\s+(?:right now|now|without (?:a )?(?:timer|duration)|open[- ]ended|until i (?:stop|finish))$/i, "")
+    .replace(/^i(?:'m| am) (?:now |currently )/i, "I'm ")
+    .replace(/^(?:i(?:'m| am) )?(?:switch(?:ing)? to|start(?:ing)? tracking|starting|track(?:ing)?)\s+/i, "Start ")
+    .replace(/^i(?:'m| am) (?:taking|having|doing|on(?= a break)) (?:a )?/i, "Start ")
     .replace(/^i(?:'m| am)\s+(?:going to|gonna|about to)\s+/i, "Start ")
     .replace(/^i(?:'ll| will| want to| would like to)\s+/i, "Start ");
   if (
-    /\bthen\b|\b(?:and|but)\s+(?:stop|pause|resume|finish|add|set|start|extend|increase|delete|don't|do not)\b/i.test(
+    /\b(?:then|later|tomorrow|yesterday|tonight|until|since|nahi|nahin|don't|not|never|nothing)\b|\b(?:and|but|or|aur)\s+(?:stop|pause|resume|finish|add|set|start|switch|extend|increase|delete|don't|do not|[a-z]+ing)\b/i.test(
       normalized,
-    )
+    ) ||
+    new RegExp("\\b(?:at|in|from|after) " + clockToken + "\\b", "i").test(normalized)
   )
     return null;
   const timer = normalized.match(
     /^(?:set|start|begin)(?:\s+(?:a|my|the))?\s+timer(?:\s+(?:for\s+)?(.*))?$/i,
   );
-  if (timer) return { name: "Focus session", duration: timer[1] };
+  if (timer) {
+    const named = timer[1]?.match(/^(.+?) for (.+)$/i);
+    const nameOnly = timer[1] && !/\d|\b(?:hours?|minutes?|mins?|hrs?|ghant[ae]|seconds?)\b/i.test(timer[1]);
+    return {
+      name: named?.[1] ?? (nameOnly ? timer[1] : "Focus session"),
+      duration: named?.[2] ?? (nameOnly ? undefined : timer[1]),
+      needsDuration: true,
+    };
+  }
   const durationFirst = normalized.match(
     /^(?:start|begin)\s+(?:an?\s+)?(.+?[ -](?:minutes?|mins?|hours?|hrs?))\s+(.+)$/i,
   );
   if (durationFirst && parseDuration(durationFirst[1]) !== null)
     return {
-      name: cleanName(durationFirst[2].replace(/\s+session$/i, "")),
+      name: cleanName(durationFirst[2].replace(/^timer for /i, "").replace(/\s+session$/i, "")),
       duration: durationFirst[1],
     };
   const explicit = normalized.match(
@@ -217,6 +233,8 @@ export function parseActivityRequest(
     );
   if (!explicit && !imperative) return null;
   const activity = explicit?.[1] ?? normalized;
+  if (/^(?:it|something|that|this|tracking|a timer|timer|for\b.*|going to .+|feeling\b.*|wondering\b.*|thinking about .+)$/i.test(activity))
+    return null;
   if (
     explicit &&
     /^i(?:'m| am)\b/i.test(normalized) &&
@@ -227,7 +245,13 @@ export function parseActivityRequest(
     return null;
   const parts = activity.match(/^(.+?)\s+for(?:\s+(.*))?$/i);
   const name = cleanName(parts?.[1] ?? activity);
-  return name ? { name, duration: parts?.[2] } : null;
+  if (!name || !/\p{L}/u.test(name) || name.length > 200 ||
+      /\b(?:minutes?|mins?|hours?|hrs?|ghant[ae]|timer|seconds?|phir|or|maybe|mat|kal)\b/i.test(name)) return null;
+  return {
+    name,
+    duration: parts?.[2],
+    needsDuration: !!parts || (future && !/\b(?:now|open[- ]ended|without (?:a )?(?:timer|duration))$/i.test(text)),
+  };
 }
 const timeClarification = () =>
   clarify(
@@ -358,7 +382,7 @@ export function parseCommand(input: string, now = new Date()): Command {
     .replace(/\s+/g, " "));
   if (!text)
     return clarify(
-      "Tell me an activity and a duration, like “Start studying Python for 30 minutes”.",
+      "What should I track?",
     );
   const value = text.toLowerCase().replace(/’/g, "'");
 
@@ -379,11 +403,16 @@ export function parseCommand(input: string, now = new Date()): Command {
     };
   }
   if (
-    /^(?:(?:stop|finish|end|complete)(?: (?:my|the|this))?(?: (?:current )?(?:timer|activity|session))?|i(?:'m| am) done(?:\s+.*)?|done|finished|stop tracking|end the timer)$/.test(
+    /^(?:(?:stop|finish|end|complete)(?: (?:my|the|this))?(?: (?:current )?(?:timer|activity|session))?|i(?:'m| am) (?:done|finished)(?: now)?|i(?:'ve| have)? (?:just )?(?:finished|completed)|done|finished|stop tracking|end the timer)$/.test(
       value,
     )
   )
     return { type: "finish" };
+  const done = text.match(/^(?:i(?:'m| am) (?:done|finished)(?: with)?|i(?:'ve| have)? (?:just )?(?:finished|completed)|done with|finish|stop(?: tracking)?)\s+(.+)$/i);
+  if (done && !/\b(?:and|then|or|phir|aur|for|not|never)\b/i.test(done[1]))
+    return { type: "finish", name: done[1] };
+  if (/^(?:how (?:long|much time) (?:have i (?:been .+|spent.*)|has (?:it |the timer )?been)|time elapsed|kitna (?:time|waqt) hua(?: hai)?)$/.test(value))
+    return { type: "current" };
   if (
     /^(?:what (?:am i|are we) doing(?: right now)?|what(?:'s| is) (?:my |the )?current (?:activity|timer)|current activity)$/.test(
       value,
@@ -443,6 +472,8 @@ export function parseCommand(input: string, now = new Date()): Command {
 
   const activity = parseActivityRequest(text);
   if (activity) {
+    if (!activity.needsDuration && !activity.duration)
+      return { type: "start", name: activity.name };
     const durationMin = activity.duration
       ? parseDuration(activity.duration)
       : null;
@@ -456,7 +487,7 @@ export function parseCommand(input: string, now = new Date()): Command {
   }
   if (/^(?:start|begin|i(?:'m| am))\b/i.test(text))
     return clarify(
-      "How long would you like to do that? Try “Start studying Python for 30 minutes”.",
+      "What activity should I track now?",
     );
   if (/^(?:remind|schedule|from|plan)\b/i.test(text))
     return clarify(

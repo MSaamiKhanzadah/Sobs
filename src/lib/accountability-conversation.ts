@@ -16,7 +16,7 @@ export type AccountabilityCommand =
   | { type: "accountability-dnd"; minutes: number }
   | { type: "accountability-resume" }
   | { type: "accountability-decline"; gap?: Segment }
-  | ({ type: "accountability-record"; name: string } & Segment);
+  | ({ type: "accountability-record"; name: string; manual?: true } & Segment);
 
 export function resolveAccountability(
   text: string,

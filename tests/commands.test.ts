@@ -57,7 +57,8 @@ test("timer controls and natural questions route without side effects", () => {
     minutes: 5,
   });
   assert.deepEqual(parseCommand("Stop this activity."), { type: "finish" });
-  assert.deepEqual(parseCommand("I'm done studying."), { type: "finish" });
+  assert.deepEqual(parseCommand("I'm done studying."), { type: "finish", name: "studying" });
+  assert.deepEqual(parseCommand("start studying"), { type: "start", name: "studying" });
   assert.deepEqual(parseCommand("What am I doing?"), { type: "current" });
   assert.deepEqual(parseCommand("What's next?"), { type: "next" });
   assert.deepEqual(parseCommand("What is my schedule today?"), {
@@ -126,7 +127,7 @@ test("ambiguous, unsupported, impossible and excessive input asks for clarificat
   for (const command of [
     "From 5 to 6 study Python, then take a 30-minute break",
     "Remind me to exercise at 6",
-    "start studying",
+    "start a timer",
     "start Python for 0 minutes",
     "start Python for 25 hours",
     "start Python for banana minutes",

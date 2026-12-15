@@ -42,7 +42,7 @@ import {
   finishActivity,
   pauseActivity,
   reconcileTimers,
-  remainingMs,
+  timerReading,
   resumeActivity,
   startActivity,
   startScheduledActivity,
@@ -412,7 +412,7 @@ export default function App() {
   const next = data ? nextScheduledOccurrence(data, now) : undefined;
   const start = (
     name: string,
-    durationMin: number,
+    durationMin?: number,
     categoryId?: string,
     scheduleKey?: string,
   ) => {
@@ -426,9 +426,11 @@ export default function App() {
       );
       setNewActivity(false);
       setExpiredId(null);
-      const activity = dataRef.current.activities.at(-1)!;
+      const activity = dataRef.current.activities.find((a) => a.status === "running")!;
       updateConversation(rememberTimer(conversationRef.current, activity.id));
-      say(`Alright, your ${durationMin}-minute ${name} session has started.`);
+      say(durationMin === undefined
+        ? `Tracking ${activity.name}.`
+        : `Your ${durationMin}-minute ${name} session has started.`);
     } catch (e) {
       say((e as Error).message);
     }
@@ -490,7 +492,12 @@ export default function App() {
     commit((d) => finishActivity(d, a.id));
     setExpiredId(null);
     if (a.scheduleKey) setFinishing({ ...a, status: "finished" });
-    else say(`Finished ${a.name}.`);
+    else {
+      const finished = dataRef.current.activities.find((item) => item.id === a.id);
+      say(finished?.mode === "elapsed"
+        ? `Finished ${a.name}. ${spokenTime(finished.elapsedMs)} tracked.`
+        : `Finished ${a.name}.`);
+    }
   };
   const reviewToday = () => {
     setDate(today);
@@ -709,13 +716,17 @@ export default function App() {
         if (current) finish(current);
         else say("There isn’t an activity to finish.");
         break;
-      case "current":
-        say(
-          current
-            ? `You’re ${current.status === "running" ? "working on" : current.status === "expired" ? "at the end of" : "paused on"} ${current.name}, with ${Math.ceil(remainingMs(current) / 60000)} minutes remaining.`
-            : "You have no active activity. Ready to start one?",
-        );
+      case "current": {
+        if (!current) {
+          say("You have no active activity. Ready to start one?");
+          break;
+        }
+        const clock = timerReading(current);
+        say(clock.remainingMs === null
+          ? `${current.name}${current.status === "paused" ? " paused" : ""}. ${spokenTime(clock.elapsedMs)} tracked.`
+          : `You’re ${current.status === "running" ? "working on" : current.status === "expired" ? "at the end of" : "paused on"} ${current.name}, with ${Math.ceil(clock.remainingMs / 60000)} minutes remaining.`);
         break;
+      }
       case "next": {
         const o = nextScheduledOccurrence(d, Date.now());
         say(
@@ -1319,7 +1330,7 @@ export default function App() {
               }}
               onChange={commit}
               voices={speech.voices}
-              speak={speech.speak}
+              speak={(text) => speech.speak(text, { previewVoice: true })}
               onClear={() => {
                 cancelQuestion();
                 updateConversation(emptyConversation());
@@ -1766,6 +1777,14 @@ export default function App() {
       )}
     </div>
   );
+}
+
+function spokenTime(ms: number) {
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.floor(ms / 1000);
+  return minutes
+    ? `${minutes} minute${minutes === 1 ? "" : "s"}`
+    : `${seconds} second${seconds === 1 ? "" : "s"}`;
 }
 
 function reviewText(data: AppData, date: string, now: number) {

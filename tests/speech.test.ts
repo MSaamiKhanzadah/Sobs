@@ -94,6 +94,7 @@ test("native speech sessions are bounded, interruptible, and deliver each comman
   let voiceList = [selectedVoice];
   let audioPlaying = false;
   let failSpeech = false;
+  let delayStart = false;
   let cancelCount = 0;
   const voiceListeners = new Set<() => void>();
   const synthesis = {
@@ -105,6 +106,7 @@ test("native speech sessions are bounded, interruptible, and deliver each comman
     speak: (utterance: Utterance) => {
       if (failSpeech) throw new Error("audio unavailable");
       utterances.push(utterance);
+      if (delayStart) return;
       audioPlaying = true;
       utterance.onstart?.();
     },
@@ -591,6 +593,84 @@ test("native speech sessions are bounded, interruptible, and deliver each comman
       assert.equal(latestRecognition(), active);
       prefs = { ...prefs, speechEnabled: true };
       await render();
+    });
+
+    await t.test("voice list updates and multiple languages share one microphone exclusion window", async () => {
+      const hindi = { ...selectedVoice, voiceURI: "local-hindi", lang: "hi-IN" };
+      const urdu = { ...selectedVoice, voiceURI: "local-urdu", lang: "ur-IN" };
+      await call(() => {
+        voiceList = [selectedVoice, hindi, urdu];
+        for (const listener of voiceListeners) listener();
+      });
+      assert.deepEqual(api.voices, voiceList);
+      await call(api.toggleWake);
+      const wake = latestRecognition();
+      const before = utterances.length;
+      await call(() => api.speak("Ready. अभी क्या कर रहे हो? آپ ٹھیک ہیں؟", { followUp: true }));
+      assert.equal(wake.aborted, true);
+      assert.equal(latestUtterance().voice, selectedVoice);
+      const stale = latestUtterance().onend!;
+      await call(finishSpeech);
+      assert.equal(api.speaking, true);
+      await call(() => advance(110));
+      assert.equal(latestUtterance().voice, hindi);
+      await call(() => { stale(); advance(550); });
+      assert.equal(latestRecognition(), wake);
+      assert.equal(utterances.length, before + 2);
+      await call(finishSpeech);
+      await call(() => advance(110));
+      assert.equal(latestUtterance().voice, urdu);
+      assert.equal(latestUtterance().lang, "ur-IN");
+      assert.equal(latestRecognition(), wake);
+      await call(finishSpeech);
+      assert.equal(api.speaking, false);
+      await call(() => advance(150));
+      assert.equal(latestRecognition().continuous, false);
+      assert.equal(api.listening, true);
+      await call(api.toggleWake);
+    });
+
+    await t.test("interrupting between languages cancels queued audio and stale follow-ups", async () => {
+      await call(() => api.speak("Ready. Abhi kya kar rahe ho?", { followUp: true }));
+      const count = utterances.length;
+      const late = latestUtterance().onend!;
+      await call(finishSpeech);
+      await call(() => advance(50));
+      await call(api.startListening);
+      const manual = latestRecognition();
+      await call(() => { late(); advance(500); });
+      assert.equal(utterances.length, count);
+      assert.equal(latestRecognition(), manual);
+      assert.equal(api.speaking, false);
+      assert.equal(api.listening, true);
+      await call(api.stopListening);
+    });
+
+    await t.test("a removed voice falls back once before startup without duplicate playback or mic starts", async () => {
+      delayStart = true;
+      const count = utterances.length;
+      const captures = Recognition.instances.length;
+      await call(() => api.speak("Displayed text", { spokenText: "अभी क्या कर रहे हो?", followUp: true }));
+      const initial = latestUtterance();
+      const stale = initial.onend!;
+      assert.equal(initial.voice, voiceList[1]);
+      delayStart = false;
+      await call(() => initial.onerror!({ error: "voice-unavailable" }));
+      assert.equal(utterances.length, count + 2);
+      assert.equal(latestUtterance().text, initial.text);
+      assert.equal(latestUtterance().voice, undefined);
+      assert.equal(latestUtterance().lang, "hi-IN");
+      await call(() => { stale(); advance(500); });
+      assert.equal(Recognition.instances.length, captures);
+      await call(finishSpeech);
+      await call(() => advance(150));
+      assert.equal(Recognition.instances.length, captures + 1);
+      await call(api.stopListening);
+      await call(() => api.speak("Play once."));
+      await call(() => latestUtterance().onerror!({ error: "voice-unavailable" }));
+      assert.equal(utterances.length, count + 3, "Started speech must never be replayed");
+      assert.equal(api.speaking, false);
+      audioPlaying = false;
     });
 
     await t.test(

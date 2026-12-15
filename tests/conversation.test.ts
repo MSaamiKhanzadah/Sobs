@@ -239,7 +239,7 @@ test("a recent duration correction targets the same timer and asks for units if 
 
 test("unrelated speech and new commands replace pending questions instead of answering an old question", () => {
   const pending = resolveConversation(
-    "Start Python",
+    "Set a timer",
     emptyConversation(),
     env(),
   ).state;

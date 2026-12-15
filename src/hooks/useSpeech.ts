@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Preferences } from "../types";
+import { browserTts } from "../lib/tts/browser";
+import {
+  createPlayback, planSpeech,
+  type Playback, type SpeechOptions, type TtsProvider, type Voice,
+} from "../lib/tts/provider";
 
 interface RecognitionResultEvent {
   resultIndex?: number;
@@ -32,7 +37,7 @@ const AFTER_SPEECH_MS = 150;
 const WAKE_RESTART_MS = 400;
 const WAKE_PROMPT = "Yes, boss?";
 type Mode = "manual" | "followUp" | "wake" | "command";
-export interface SpeakOptions {
+export interface SpeakOptions extends SpeechOptions {
   followUp?: boolean;
 }
 
@@ -59,6 +64,7 @@ function readCommand(event: RecognitionResultEvent, standby: boolean): string | 
 export function useSpeech(
   preferences: Preferences,
   onTranscript: (text: string) => void,
+  provider: TtsProvider = browserTts,
 ) {
   const [capture, setCapture] = useState<{
     mode: Mode;
@@ -70,7 +76,7 @@ export function useSpeech(
   const [speaking, setSpeaking] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [error, setError] = useState("");
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [voices, setVoices] = useState<Voice[]>([]);
   const mountedRef = useRef(true);
   const recognitionRef = useRef<NativeRecognition | null>(null);
   const modeRef = useRef<Mode | null>(null);
@@ -81,9 +87,7 @@ export function useSpeech(
   );
   const restartTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const followUpTokenRef = useRef(0);
-  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
-  const playbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const speechTokenRef = useRef(0);
+  const playbackRef = useRef<Playback | null>(null);
   const startRecognitionRef = useRef<(mode: Mode) => void>(() => {});
   const onTranscriptRef = useRef(onTranscript);
   const preferencesRef = useRef(preferences);
@@ -105,7 +109,7 @@ export function useSpeech(
     if (
       !mountedRef.current ||
       document.hidden ||
-      utteranceRef.current ||
+      playbackRef.current ||
       recognitionRef.current ||
       (mode === "wake" && !wakeRef.current)
     ) return;
@@ -174,28 +178,13 @@ export function useSpeech(
       endRecognition("abort");
   }, [cancelStart, endRecognition]);
 
-  const releaseSpeech = useCallback(() => {
-    if (playbackTimer.current !== null) clearTimeout(playbackTimer.current);
-    playbackTimer.current = null;
-    const utterance = utteranceRef.current;
-    utteranceRef.current = null;
-    if (utterance)
-      utterance.onstart = utterance.onend = utterance.onerror = null;
-    if (mountedRef.current) setSpeaking(false);
-  }, []);
-
   const interrupt = useCallback(() => {
     clearFollowUp();
-    speechTokenRef.current += 1;
-    releaseSpeech();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        /* Text responses remain usable. */
-      }
-    }
-  }, [clearFollowUp, releaseSpeech]);
+    const playback = playbackRef.current;
+    playbackRef.current = null;
+    playback?.cancel();
+    if (mountedRef.current) setSpeaking(false);
+  }, [clearFollowUp]);
 
   const stopSpeaking = useCallback(() => {
     interrupt();
@@ -214,79 +203,41 @@ export function useSpeech(
   }, [clearFollowUp, endRecognition, queueStart]);
 
   const play = useCallback(
-    (text: string, next: Mode) => {
+    (text: string, next: Mode, options: SpeechOptions = {}) => {
       endRecognition("abort");
       interrupt();
-      const token = speechTokenRef.current;
+      if (!mountedRef.current || document.hidden) return;
       const followUpToken = followUpTokenRef.current;
       const prefs = preferencesRef.current;
-      if (!mountedRef.current || document.hidden) return;
-      const afterPlayback = () => {
+      const afterPlayback = () =>
         queueStart(followUpToken === followUpTokenRef.current ? next : "wake");
-      };
       const playbackFailed = () => {
-        releaseSpeech();
         setError("Speech playback is unavailable. You can still read responses on screen.");
         if (wakeRef.current) afterPlayback();
       };
-      if (
-        !prefs.speechEnabled ||
-        !("speechSynthesis" in window) ||
-        typeof SpeechSynthesisUtterance === "undefined"
-      ) {
+      if (!prefs.speechEnabled || !provider.available()) {
         afterPlayback();
         return;
       }
-      let utterance: SpeechSynthesisUtterance;
       try {
-        utterance = new SpeechSynthesisUtterance(text);
-        const selected = window.speechSynthesis
-          .getVoices()
-          .find((voice) => voice.voiceURI === prefs.voiceURI);
-        if (selected) utterance.voice = selected;
-        utterance.lang = selected?.lang ?? "en-US";
-        utterance.rate = Math.min(2, Math.max(0.5, prefs.speechRate));
+        const parts = planSpeech(text, provider.getVoices(), prefs, options);
+        const playback = createPlayback(provider, parts, (result) => {
+          if (!mountedRef.current || playbackRef.current !== playback) return;
+          playbackRef.current = null;
+          setSpeaking(false);
+          if (result === "ended") afterPlayback();
+          else if (result === "interrupted") queueStart("wake");
+          else playbackFailed();
+        });
+        playbackRef.current = playback;
+        setSpeaking(true);
+        playback.start();
       } catch {
+        interrupt();
         playbackFailed();
-        return;
-      }
-      utteranceRef.current = utterance;
-      setSpeaking(true);
-      const current = () =>
-        mountedRef.current &&
-        utteranceRef.current === utterance &&
-        speechTokenRef.current === token;
-      utterance.onstart = () => {
-        if (current()) setSpeaking(true);
-      };
-      utterance.onend = () => {
-        if (!current()) return;
-        releaseSpeech();
-        afterPlayback();
-      };
-      utterance.onerror = (event) => {
-        if (!current()) return;
-        if (event.error === "interrupted" || event.error === "canceled") {
-          releaseSpeech();
-          queueStart("wake");
-        } else {
-          playbackFailed();
-        }
-      };
-      // Some engines can drop the end event on interruption. Cancel playback
-      // before rearming and never treat that interruption as a command prompt.
-      if (wakeRef.current) {
-        playbackTimer.current = setTimeout(() => {
-          if (current()) stopSpeaking();
-        }, 10_000 + (text.length * 250) / utterance.rate);
-      }
-      try {
-        window.speechSynthesis.speak(utterance);
-      } catch {
-        if (current()) playbackFailed();
       }
     },
-    [endRecognition, interrupt, queueStart, releaseSpeech, stopSpeaking],
+    [endRecognition, interrupt, provider, queueStart],
   );
 
   const beginRecognition = useCallback(
@@ -296,7 +247,7 @@ export function useSpeech(
       if (
         !mountedRef.current ||
         recognitionRef.current ||
-        utteranceRef.current ||
+        playbackRef.current ||
         document.hidden ||
         ((standby || mode === "command") && !wakeRef.current)
       )
@@ -448,22 +399,15 @@ export function useSpeech(
 
   const speak = useCallback(
     (text: string, options: SpeakOptions = {}) =>
-      play(text, options.followUp ? "followUp" : "wake"),
+      play(text, options.followUp ? "followUp" : "wake", options),
     [play],
   );
 
   useEffect(() => {
     mountedRef.current = true;
-    const synthesis = window.speechSynthesis;
-    const loadVoices = () => {
-      try {
-        setVoices(synthesis?.getVoices() ?? []);
-      } catch {
-        setVoices([]);
-      }
-    };
+    const loadVoices = () => setVoices(provider.getVoices());
     loadVoices();
-    synthesis?.addEventListener?.("voiceschanged", loadVoices);
+    const unsubscribe = provider.watchVoices?.(loadVoices);
     const deactivate = () => {
       interrupt();
       endRecognition("abort");
@@ -477,13 +421,13 @@ export function useSpeech(
     window.addEventListener("pageshow", onVisibility);
     return () => {
       mountedRef.current = false;
-      synthesis?.removeEventListener?.("voiceschanged", loadVoices);
+      unsubscribe?.();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", deactivate);
       window.removeEventListener("pageshow", onVisibility);
       deactivate();
     };
-  }, [endRecognition, interrupt, queueStart]);
+  }, [endRecognition, interrupt, provider, queueStart]);
 
   useEffect(() => {
     if (!preferences.speechEnabled) stopSpeaking();

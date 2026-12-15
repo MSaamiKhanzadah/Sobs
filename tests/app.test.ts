@@ -345,7 +345,7 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
       "unrelated commands and refresh discard pending questions without starting a timer",
       async () => {
         const before = (await readStored()).activities.length;
-        await command("Start sorting notes");
+        await command("Set a timer");
         assert.ok(document.querySelector(".pending-question"));
         await command("What am I doing?");
         assert.equal(document.querySelector(".pending-question"), null);
@@ -1278,7 +1278,12 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         assert.equal(afterWake.activities.length, initialCount + 1);
         assert.equal(afterWake.activities.at(-1)?.plannedMs, 30 * 60000);
         assert.equal(utterances.length, spoken + 1);
-        assert.match(utterances.at(-1)!.text, /started/);
+        assert.equal(utterances.at(-1)!.text, "I've started your thirty minute timer.");
+        assert.equal(
+          document.querySelector(".assistant-response p")?.textContent,
+          "Your 30-minute timer session has started.",
+          "Speech formatting must never change the visible reply",
+        );
         await finishSpeech();
 
         await deliver("Sobs!", true);
@@ -1292,6 +1297,18 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         await finishSpeech();
         await deliver("Yes", true);
         assert.equal((await readStored()).activities.at(-1)?.status, "finished");
+        await finishSpeech();
+        await deliver("Sobs, track reading", true);
+        const open = await readStored();
+        assert.equal(open.activities.length, initialCount + 2);
+        assert.equal(open.activities.at(-1)?.mode, "elapsed");
+        assert.match(utterances.at(-1)!.text, /Tracking reading/);
+        await finishSpeech();
+        clock += 125_000;
+        await deliver("Sobs, I'm done reading", true);
+        const finished = (await readStored()).activities.at(-1)!;
+        assert.equal(finished.status, "finished");
+        assert.equal(finished.elapsedMs, 125_000);
         await finishSpeech();
         await command("What's next?");
         await finishSpeech();
@@ -1931,13 +1948,13 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         await tick("15:10");
         assert.match(question(), /abhi kya kar rahe ho/);
         await command("I'm studying Python");
-        assert.match(question(), /How long/);
-        await command("One hour");
+        assert.equal(question(), "");
         await tick("15:30");
         assert.equal(question(), "");
         snapshot = await readStored();
         assert.equal(snapshot.activities.length, 1);
-        assert.equal(snapshot.activities[0].plannedMs, 60 * 60_000);
+        assert.equal(snapshot.activities[0].mode, "elapsed");
+        assert.equal(snapshot.activities[0].runningSince, at("15:10"));
         assert.equal(snapshot.timeRecords?.length, 2);
         assert.equal(
           recognition.instances.length,
@@ -1998,6 +2015,58 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         }
       },
     );
+    await t.test("an open session survives remount and earlier voice-style logs stay separate", async () => {
+      await act(async () => root.unmount());
+      const day = "2026-12-15";
+      clock = dateAt(day, "10:00");
+      await saveData(emptyData());
+      savePreferences({ ...defaultPreferences, speechEnabled: false, proactiveEnabled: false });
+      const mount = async () => {
+        root = createRoot(document.getElementById("root")!);
+        await act(async () => {
+          root.render(createElement(App));
+          await delay();
+        });
+        await settle();
+      };
+      await mount();
+      await command("Main coding kar raha hoon");
+      const first = (await readStored()).activities[0];
+      assert.equal(first.mode, "elapsed");
+      const timerLabel = () => document.querySelector('[role="timer"]')?.getAttribute("aria-label");
+      assert.equal(timerLabel(), "0 minutes 0 seconds elapsed");
+      assert.match(document.querySelector("body")!.textContent!, /Open-ended/);
+      await act(async () => root.unmount());
+      clock += 25 * 60_000;
+      await mount();
+      assert.equal(timerLabel(), "25 minutes 0 seconds elapsed");
+      await command("Track coding");
+      assert.equal((await readStored()).activities.length, 1);
+      await command("Log intentional rest from 9 AM to 9:30 AM");
+      assert.match(document.querySelector(".pending-question")?.textContent ?? "", /Record intentional rest/);
+      assert.equal((await readStored()).timeRecords?.length ?? 0, 0);
+      await command("Yes");
+      await command("Yes");
+      const active = await readStored();
+      assert.equal(active.timeRecords?.length, 1);
+      assert.equal(active.timeRecords?.[0].classification, "intentional-rest");
+      assert.deepEqual(active.activities[0], first);
+      await command("Switch to lunch");
+      assert.match(document.querySelector(".paused-list")!.textContent!, /25 min elapsed/);
+      clock += 10 * 60_000;
+      await command("Go back to coding");
+      clock += 5 * 60_000;
+      await command("Coding khatam ho gayi");
+      const finished = await readStored();
+      assert.equal(finished.activities.length, 2);
+      assert.equal(finished.activities[0].id, first.id);
+      assert.equal(finished.activities[0].status, "finished");
+      assert.equal(finished.activities[0].elapsedMs, 30 * 60_000);
+      assert.equal(finished.activities[1].status, "paused");
+      assert.equal(finished.activities[1].elapsedMs, 10 * 60_000);
+      assert.equal(getConfirmedDay(finished, day, clock).unconfirmedMs, 40 * 60_000);
+      assert.equal(getConfirmedDay(finished, day, clock).totalMs, 30 * 60_000);
+    });
   } finally {
     await act(async () => {
       root.unmount();

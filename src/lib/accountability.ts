@@ -281,12 +281,14 @@ export function dismissAccountabilityGap(
   };
 }
 
-/** Only an explicit confirmation reaches this path. New coverage invalidates a stale question. */
-export function confirmAccountabilityGap(
+type GapReport = Segment & { name: string; manual?: true };
+
+/** Preview and commit both check coverage. A dismissed prompt does not bar a later voluntary log. */
+export function checkGapReport(
   data: AppData,
-  input: Segment & { name: string },
+  input: GapReport,
   now = Date.now(),
-): AppData {
+) {
   if (
     ![input.start, input.end, now].every(Number.isFinite) ||
     input.start < 0 ||
@@ -303,7 +305,7 @@ export function confirmAccountabilityGap(
         r.end === input.end,
     )
   )
-    return data;
+    return "duplicate";
   if (
     intervalDuration(
       subtractIntervals(
@@ -311,7 +313,7 @@ export function confirmAccountabilityGap(
         [
           ...trackedIntervals(data, now),
           ...(data.timeRecords ?? []),
-          ...recentDismissals(data, now),
+          ...(input.manual ? [] : recentDismissals(data, now)),
         ],
       ),
     ) !==
@@ -320,11 +322,23 @@ export function confirmAccountabilityGap(
     throw new Error(
       "That interval now contains tracked or confirmed time, or has been dismissed. Review it in History before recording anything else.",
     );
+  return "available";
+}
+
+/** Only an explicit confirmation reaches this path. New coverage invalidates a stale question. */
+export function confirmAccountabilityGap(
+  data: AppData,
+  input: GapReport,
+  now = Date.now(),
+): AppData {
+  if (checkGapReport(data, input, now) === "duplicate") return data;
+  const rest = /^(?:intentional(?:ly)? )?(?:rest(?:ed|ing)?|relax(?:ed|ing)?|(?:taking |took )?(?:a )?break|aa?ram)(?: on purpose)?$/i.test(input.name);
   return saveTimeRecord(
     data,
     {
       name: input.name,
       categoryId: suggestCategory(data, input.name),
+      ...(rest ? { classification: "intentional-rest" as const } : {}),
       kind: "unplanned",
       start: input.start,
       end: input.end,
