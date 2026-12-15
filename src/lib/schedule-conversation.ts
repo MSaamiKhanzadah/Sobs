@@ -1,3 +1,9 @@
+import { recommend, type Task, type Intent } from "./adaptive-planning.ts";
+import {
+  planningIntent,
+  planningText,
+  routineCommand,
+} from "./planning-language.ts";
 import {
   days as DAYS,
   extractDate,
@@ -34,6 +40,7 @@ import {
 import { suggestCategory } from "./timer.ts";
 
 interface Environment {
+  preferences?: import("../types").Preferences;
   data: AppData;
   now: number;
   assistantName: string;
@@ -67,6 +74,12 @@ type Operation =
     };
 export type ScheduleContext =
   | {
+      step: "adaptive";
+      task?: Task;
+      needsTask?: boolean;
+      preview?: { proposal: ScheduleProposal; snapshot: string; date: string };
+    }
+  | {
       step: "draft";
       request: Request;
       field: "name" | "time" | "duration";
@@ -97,8 +110,8 @@ export type ScheduleContext =
 const DAY_TOKEN =
   "(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)";
 const yes =
-  /^(?:yes|yeah|yep|sure|confirm|save|save it|save the plan|yes please|do it|okay|ok)$/i;
-const no = /^(?:no|nope|cancel|never mind|nevermind|no thanks)$/i;
+  /^(?:ہاں|جی ہاں|yes|yeah|yep|sure|confirm|save|save it|save the plan|yes please|do it|okay|ok)$/i;
+const no = /^(?:نہیں|no|nope|cancel|never mind|nevermind|no thanks)$/i;
 function ask(
   state: ConversationState,
   context: ScheduleContext,
@@ -319,7 +332,7 @@ function summary(proposal: ScheduleProposal, data: AppData): string {
         : item.remindBeforeMin === 0
           ? ", remind at start"
           : `, remind ${item.remindBeforeMin} minutes before and at start`;
-    return `${item.name}${item.fixed ? " (fixed)" : ""} ${timing}${alert}${localDate(end) !== localDate(start) ? " next day" : ""} on ${localDate(start)}${item.repeat !== "none" ? `, repeating ${item.repeat === "custom" ? item.weekdays.map((d) => DAYS[d]).join(", ") : item.repeat}` : ""}${item.endDate ? ` until ${item.endDate}` : ""}`;
+    return `${item.name}${item.priority ? " (" + item.priority + " priority)" : ""}${item.deadline ? " due by " + formatTime(item.deadline) : ""}${item.fixed ? " (fixed)" : ""} ${timing}${alert}${localDate(end) !== localDate(start) ? " next day" : ""} on ${localDate(start)}${item.repeat !== "none" ? `, repeating ${item.repeat === "custom" ? item.weekdays.map((d) => DAYS[d]).join(", ") : item.repeat}` : ""}${item.endDate ? ` until ${item.endDate}` : ""}`;
   };
   const nameFor = (key: string) =>
     onDay(data, key)?.name ??
@@ -706,6 +719,113 @@ function upcoming(env: Environment) {
     .sort((a, b) => a.start - b.start);
 }
 
+function adaptiveTurn(
+  text: string,
+  state: ConversationState,
+  env: Environment,
+): ConversationResult | null {
+  const pending =
+    state.pending?.kind === "schedule" ? state.pending.context : undefined;
+  const clean = { ...state, pending: null };
+  let intent: Intent | undefined;
+  if (pending?.step === "adaptive") {
+    if (
+      /^(?:no|reject|skip|cancel|nahi|nahin|rehne do|نہیں|رہنے دو|no thanks|nope)$/i.test(
+        text,
+      )
+    )
+      return reply(clean, "Okay, no schedule changes were saved.");
+    if (
+      pending.preview &&
+      (yes.test(text) ||
+        /^(?:haan|han|ji haan|theek hai|kar do|save karo|ہاں|جی ہاں)$/i.test(
+          text,
+        ))
+    ) {
+      const { proposal, snapshot, date } = pending.preview;
+      if (
+        date !== localDate(env.now) ||
+        snapshot !== planningSnapshot(env) ||
+        proposal.stamp !== scheduleStamp(env.data)
+      )
+        return reply(
+          clean,
+          "Your day or settings changed. Ask me for a fresh suggestion.",
+        );
+      return { state: clean, command: { type: "schedule-apply", proposal } };
+    }
+    if (pending.task) {
+      const durationMin = parseDuration(
+        planningText(text).replace(/^for /i, ""),
+        true,
+      );
+      if (durationMin)
+        intent = { kind: "task", task: { ...pending.task, durationMin } };
+    }
+  }
+  const routine = routineCommand(text, env.now);
+  if (routine) {
+    const req = parseScheduleRequest(routine, env.now);
+    if (!req || req.repeat === "none")
+      return reply(
+        clean,
+        "Choose daily, weekly, weekdays, weekends or specific days like every Monday and Friday.",
+      );
+    return advanceDraft(clean, req, env);
+  }
+  intent ??= planningIntent(
+    text,
+    env.now,
+    pending?.step === "adaptive" && pending.needsTask,
+  );
+  if (!intent) return null;
+  const rec = recommend(intent, env);
+  if (rec.needsTask || rec.needsDuration)
+    return ask(
+      clean,
+      { step: "adaptive", needsTask: rec.needsTask, task: rec.needsDuration },
+      rec.reason,
+      env.now,
+    );
+  if (!rec.action) return reply(clean, rec.reason);
+  const proposal = {
+    stamp: scheduleStamp(env.data),
+    actions: [rec.action],
+    keep: [],
+  };
+  if (inspectProposal(env.data, proposal).conflicts.length)
+    return reply(
+      clean,
+      "This would conflict with an existing commitment. Choose another time.",
+    );
+  const preview = {
+    proposal,
+    snapshot: planningSnapshot(env),
+    date: localDate(env.now),
+  };
+  return ask(
+    clean,
+    { step: "adaptive", preview },
+    rec.reason.trim() +
+      " " +
+      summary(proposal, env.data) +
+      ". Should I save this change?",
+    env.now,
+  );
+}
+function planningSnapshot({ data, preferences }: Environment) {
+  return JSON.stringify([
+    preferences?.adaptiveEnabled,
+    preferences?.planningStart,
+    preferences?.planningEnd,
+    data.activities,
+    data.timeRecords,
+    data.reminders,
+    data.reviews,
+    data.categoryMemory,
+  ]);
+}
+
 /** Bounded scheduling conversations, dispatched before the timer conversation's generic yes/no handling. */
 export function resolveScheduling(
   text: string,
@@ -713,7 +833,10 @@ export function resolveScheduling(
   env: Environment,
 ): ConversationResult | null {
   try {
-    return schedulingTurn(scheduleLanguage(text, env.now), state, env);
+    return (
+      adaptiveTurn(text, state, env) ??
+      schedulingTurn(scheduleLanguage(text, env.now), state, env)
+    );
   } catch (error) {
     return reply(state, (error as Error).message);
   }

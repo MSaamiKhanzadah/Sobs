@@ -73,6 +73,8 @@ export interface ScheduleItem {
   weekdays: number[];
   categoryId: string;
   fixed: boolean;
+  priority?: "high" | "normal" | "low";
+  deadline?: string;
   /** Zero minutes is reserved for explicit start-only reminders. */
   startOnly?: boolean;
   remindBeforeMin?: number;
@@ -134,6 +136,9 @@ export interface Preferences {
   speechEnabled: boolean;
   remindersEnabled: boolean;
   upcomingMinutes: number;
+  adaptiveEnabled: boolean;
+  planningStart: string;
+  planningEnd: string;
   reviewEnabled: boolean;
   reviewTime: string;
   lastReviewDate: string;

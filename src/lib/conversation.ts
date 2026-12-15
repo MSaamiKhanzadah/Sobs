@@ -70,6 +70,7 @@ export interface ConversationResult {
   question?: string;
 }
 interface Environment {
+  preferences?: import("../types").Preferences;
   data: AppData;
   now: number;
   assistantName: string;

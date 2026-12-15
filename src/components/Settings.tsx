@@ -314,6 +314,30 @@ export default function Settings(p: Props) {
             </label>
             <label className="switch-row">
               <span>
+                <strong>Adaptive planning</strong>
+                <small>Try “Plan the rest of my day” or “Suggest a routine”.</small>
+              </span>
+              <input type="checkbox" role="switch"
+                checked={p.preferences.adaptiveEnabled}
+                onChange={(e) => pref("adaptiveEnabled", e.target.checked)}
+              />
+            </label>
+            {p.preferences.adaptiveEnabled && (
+              <details>
+                <summary>Preferred planning hours</summary>
+                {(["planningStart", "planningEnd"] as const).map((key) => (
+                  <label className="field" key={key}>
+                    {key === "planningStart" ? "Start" : "End"}
+                    <input type="time" value={p.preferences[key]}
+                      onChange={(e) => e.target.value && pref(key, e.target.value)} />
+                  </label>
+                ))}
+                {p.preferences.planningEnd <= p.preferences.planningStart &&
+                  <small>Choose an end after the start on the same day.</small>}
+              </details>
+            )}
+            <label className="switch-row">
+              <span>
                 <strong>Scheduled daily review</strong>
                 <small>A factual look at how you spent your time.</small>
               </span>

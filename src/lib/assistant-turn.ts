@@ -19,6 +19,7 @@ export function prepareAssistantTurn(
   const result = resolveConversation(text, state, {
     data,
     now,
+    preferences,
     assistantName: preferences.assistantName,
   });
   const resetCheckIn = Boolean(

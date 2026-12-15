@@ -25,6 +25,9 @@ export const defaultPreferences: Preferences = {
   remindersEnabled: true,
   upcomingMinutes: 0,
   reviewEnabled: false,
+  adaptiveEnabled: true,
+  planningStart: "08:00",
+  planningEnd: "21:00",
   reviewTime: "21:00",
   lastReviewDate: "",
   theme: "light",
@@ -305,6 +308,9 @@ function validatePreferences(value: unknown): Preferences {
       60,
     ),
     reviewEnabled: bool(merged.reviewEnabled, "daily review enabled"),
+    adaptiveEnabled: bool(merged.adaptiveEnabled, "adaptive planning"),
+    planningStart: timeValue(merged.planningStart, "planning start"),
+    planningEnd: timeValue(merged.planningEnd, "planning end"),
     reviewTime: timeValue(merged.reviewTime, "review time"),
     lastReviewDate:
       merged.lastReviewDate === ""
@@ -517,6 +523,9 @@ function validateData(value: unknown): AppData {
   const schedules: ScheduleItem[] = unique(
     list(input.schedules, "schedules").map((entry, index) => {
       const schedule = object(entry, `schedule ${index + 1}`);
+      const priority = schedule.priority as ScheduleItem["priority"];
+      if (priority !== undefined && !["high", "normal", "low"].includes(priority))
+        fail("invalid priority.");
       const repeat = schedule.repeat as ScheduleItem["repeat"];
       if (
         !["none", "daily", "weekdays", "weekends", "weekly", "custom"].includes(
@@ -565,6 +574,10 @@ function validateData(value: unknown): AppData {
         repeat,
         weekdays,
         categoryId: categoryValue(schedule.categoryId),
+        ...(priority ? { priority } : {}),
+        ...(schedule.deadline !== undefined
+          ? { deadline: timeValue(schedule.deadline, "task deadline") }
+          : {}),
         fixed: bool(schedule.fixed, "fixed commitment"),
         ...(endDate ? { endDate } : {}),
         ...(schedule.endTime !== undefined

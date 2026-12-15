@@ -287,7 +287,7 @@ export function confirmActivityReport(
 }
 
 /** Sweep interval endpoints; the most recently edited claim owns each instant. */
-function effectiveRecords(
+export function effectiveRecords(
   records: ConfirmedTimeRecord[],
   start: number,
   end: number,
