@@ -43,7 +43,7 @@ interface Props {
   data: AppData;
   now: number;
   onChange: (data: AppData) => void;
-  onReview: () => void;
+  onReview: (weekly: boolean) => void;
   onStart: (occurrence: Occurrence) => void;
   date: string;
   onDateChange: (date: string) => void;
@@ -370,10 +370,24 @@ export default function Schedule({
   };
   return (
     <div className="schedule-page">
+      {Array.from(
+        new Set(
+          data.reviews?.flatMap((r) =>
+            r.priorities.filter((p) => p.date === date).map((p) => p.text),
+          ),
+        ),
+      ).map((priority) => (
+        <p key={priority} className="field-help">
+          Priority · {priority}
+        </p>
+      ))}
       <header className="day-header">
         <h1>My Day</h1>
-        <button className="button secondary" onClick={onReview}>
+        <button className="button secondary" onClick={() => onReview(false)}>
           Daily review
+        </button>
+        <button className="button secondary" onClick={() => onReview(true)}>
+          Weekly review
         </button>
         <button className="button primary" onClick={() => openNew()}>
           <Plus size={17} /> Add activity

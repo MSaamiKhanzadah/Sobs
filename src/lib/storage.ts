@@ -758,6 +758,40 @@ function validateData(value: unknown): AppData {
     categories,
     categoryMemory,
     reminders,
+    ...(input.reviews !== undefined
+      ? {
+          reviews: unique(
+            list(input.reviews, "reviews").map((value) => {
+              const r = object(value, "review");
+              const end = dateValue(r.end, "review date");
+              const weekly = bool(r.weekly, "weekly review");
+              const id = (weekly ? "week/" : "day/") + end;
+              if (r.id !== id) fail("Invalid review identifier.");
+              return {
+                id,
+                end,
+                weekly,
+                at: timestampValue(r.at, "review timestamp"),
+                asked: bool(r.asked, "review prompt"),
+                brief: textValue(r.brief, "review summary", 5000),
+                detail: textValue(r.detail, "review details", 1000000),
+                notes: list(r.notes, "reflections").map((n) =>
+                  textValue(n, "reflection", 500),
+                ),
+                priorities: list(r.priorities, "priorities").map((v) => {
+                  const priority = object(v, "priority");
+                  return {
+                    date: dateValue(priority.date, "priority date"),
+                    text: textValue(priority.text, "priority", 500),
+                  };
+                }),
+              };
+            }),
+            (r) => r.id,
+            "reviews",
+          ),
+        }
+      : {}),
     ...(timeRecords !== undefined ? { timeRecords } : {}),
     ...(activityReports !== undefined ? { activityReports } : {}),
     ...(accountability !== undefined ? { accountability } : {}),

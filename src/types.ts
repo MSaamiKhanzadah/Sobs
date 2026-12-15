@@ -98,7 +98,19 @@ export interface ReminderState {
   confirmedStartAt?: number;
   confirmedEndAt?: number;
 }
+export interface ReviewEntry {
+  id: string;
+  end: string;
+  weekly: boolean;
+  at: number;
+  brief: string;
+  detail: string;
+  notes: string[];
+  priorities: {date:string; text:string}[];
+  asked: boolean;
+}
 export interface AppData {
+  reviews?: ReviewEntry[];
   version: 1;
   activities: Activity[];
   schedules: ScheduleItem[];

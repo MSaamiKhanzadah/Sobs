@@ -251,6 +251,22 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
     });
     await settle();
 
+    await t.test("weekly review captures a reflection and tomorrow's priority through the real app", async () => {
+      await command("Give me a detailed weekly review");
+      const dialog = document.querySelector("dialog")!;
+      assert.match(dialog.textContent ?? "", /Weekly review/);
+      const reply = dialog.querySelector<HTMLInputElement>("form input")!;
+      await fill(reply, "I enjoyed the walk");
+      await click(button("Save reply", dialog));
+      await fill(reply, "Read a chapter");
+      await click(button("Save reply", dialog));
+      await click(button("Done", dialog));
+      const saved = (await readStored()).reviews?.[0];
+      assert.deepEqual(saved?.notes, ["I enjoyed the walk"]);
+      assert.equal(saved?.priorities[0].text, "Read a chapter");
+      assert.equal(saved?.weekly, true);
+    });
+
     await t.test(
       "unsupported recognition keeps a working text fallback",
       async () => {
