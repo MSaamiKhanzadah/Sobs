@@ -244,7 +244,7 @@ test("partial adjustments ask a specific question and short answers use that tar
     minutes: 10,
   });
   const question = resolveConversation(
-    "I'm studying Python.",
+    "Start studying Python for...",
     emptyConversation(),
     environment(emptyData()),
   );

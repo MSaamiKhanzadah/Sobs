@@ -14,7 +14,7 @@ import { useState, type FormEvent } from "react";
 import type { Activity, AppData, Occurrence, Preferences } from "../types";
 import { getConfirmedDay } from "../lib/tracking";
 import { formatDuration } from "../lib/history";
-import { remainingMs } from "../lib/timer";
+import { remainingMs, timerReading } from "../lib/timer";
 import { formatTime, localDate } from "../lib/schedule";
 
 interface Props {
@@ -65,8 +65,9 @@ export default function Dashboard(p: Props) {
     (a) =>
       (a.status === "paused" || a.status === "expired") && a.id !== active?.id,
   );
-  const remain = active ? remainingMs(active, p.now) : 0;
-  const seconds = Math.ceil(Math.max(0, remain) / 1000);
+  const clock = active && timerReading(active, p.now);
+  const elapsed = clock?.mode === "elapsed";
+  const seconds = elapsed ? Math.floor(clock.displayMs / 1000) : Math.ceil((clock?.displayMs ?? 0) / 1000);
   const today = localDate(p.now);
   const coverage = getConfirmedDay(p.data, today, p.now);
   const submit = (e: FormEvent) => {
@@ -206,7 +207,7 @@ export default function Dashboard(p: Props) {
             <div
               className="countdown"
               role="timer"
-              aria-label={`${Math.floor(seconds / 60)} minutes ${seconds % 60} seconds remaining`}
+              aria-label={`${Math.floor(seconds / 60)} minutes ${seconds % 60} seconds ${elapsed ? "elapsed" : "remaining"}`}
             >
               <span>
                 {Math.floor(seconds / 60)
@@ -254,7 +255,7 @@ export default function Dashboard(p: Props) {
             </button>
           </div>
           <p className="field-help">
-            {Math.round(active.plannedMs / 60000)} min ·{" "}
+            {elapsed ? "Open-ended · elapsed" : `${Math.round(active.plannedMs / 60000)} min`} ·{" "}
             {p.data.categories.find((c) => c.id === active.categoryId)?.name ??
               "Other"}
             {active.status === "paused" &&
@@ -318,6 +319,7 @@ export default function Dashboard(p: Props) {
                   <small>
                     {a.status === "expired"
                       ? "Session ended"
+                      : a.mode === "elapsed" ? `${Math.floor(a.elapsedMs / 60000)} min elapsed`
                       : `${Math.ceil(remainingMs(a, p.now) / 60000)} min remaining`}
                   </small>
                 </div>

@@ -30,6 +30,8 @@ export interface Activity {
   id: string;
   name: string;
   categoryId: string;
+  /** Absent on legacy and scheduled countdowns. Elapsed sessions have no target (plannedMs = 0). */
+  mode?: "elapsed";
   plannedMs: number;
   elapsedMs: number;
   status: TimerStatus;

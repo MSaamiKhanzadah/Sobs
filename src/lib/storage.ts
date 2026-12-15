@@ -364,7 +364,13 @@ function validateData(value: unknown): AppData {
       if (!["running", "paused", "expired", "finished"].includes(status))
         fail("unknown timer state.");
       const startedAt = timestampValue(activity.startedAt, "activity start");
-      const plannedMs = numberValue(activity.plannedMs, "planned duration", 1);
+      const open = activity.mode === "elapsed";
+      if (activity.mode !== undefined && !open) fail("unknown tracking mode.");
+      if (open && (status === "expired" || activity.scheduleKey !== undefined))
+        fail("an elapsed activity cannot expire or have a schedule.");
+      const plannedMs = open
+        ? numberValue(activity.plannedMs, "elapsed session target", 0, 0)
+        : numberValue(activity.plannedMs, "planned duration", 1);
       const scheduledEndAt =
         activity.scheduledEndAt === undefined
           ? undefined
@@ -375,7 +381,8 @@ function validateData(value: unknown): AppData {
         activity.elapsedMs,
         "elapsed duration",
         0,
-        scheduledEndAt !== undefined ||
+        open ||
+          scheduledEndAt !== undefined ||
           status === "expired" ||
           status === "finished"
           ? Number.MAX_SAFE_INTEGER
@@ -450,6 +457,7 @@ function validateData(value: unknown): AppData {
         name: textValue(activity.name, "activity name"),
         categoryId: categoryValue(activity.categoryId),
         status,
+        ...(open ? { mode: "elapsed" as const } : {}),
         plannedMs,
         elapsedMs,
         startedAt,

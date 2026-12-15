@@ -43,3 +43,12 @@ The local branch is `feature/assistant-intelligence`, based on `8233d04eb1a660cc
 ## A08 — Validation and limits
 
 On Node 24.24.0, `npm test` passed 194/194 tests and `npm run build` passed TypeScript, Vite and offline shell generation. The speech and app tests use simulated browser events to cover both wake paths, timer creation and confirmation, duplicate results, delayed mic release, silence, interruptions, visibility changes and errors. The browser could not load the local preview. Visual layout, real microphone permissions, recognition accuracy, latency and battery use still need device testing. Hinglish support covers explicit phrases and a small spoken-number set.
+
+## Open-ended tracking
+
+Branch `feature/open-ended-tracking` starts at `b8dcb13`. Voice, wake-word and text commands use the same timer engine. “Track reading” starts immediately. “Switch to lunch” pauses reading. “Go back to reading” resumes its saved intervals. A named countdown still takes a duration. Adding time to an open session sets a countdown from now, while setting a total duration preserves time already tracked.
+
+- Omit `durationMin` on a manual `startActivity` or `start` command to count up. Version 1 storage keeps existing countdowns unchanged. Only `mode: "elapsed"` permits `plannedMs: 0`. Scheduled sessions retain their fixed deadlines. Older builds cannot read new elapsed entries.
+- For the UI redesign, use `timerReading(activity, now)`. Render `displayMs`, rounding down for elapsed and up for countdown. Elapsed sessions have null `remainingMs` and `progress`. Countdown progress is a fraction from 0 to 1. Keep the approved clock and accessible labels in `Dashboard.tsx` when reconciling UI changes.
+- Running intervals include time while the browser is closed. Pauses are excluded. These remain estimates pending the existing actual-time report. Voluntary past logs such as “I rested for 20 minutes” require confirmation and reject overlap with live, saved or confirmed time. Explicit rest is never labeled wasted.
+- `npm test` passed 205/205 tests. `npm run build` passed TypeScript, Vite and offline shell generation. Tests cover simulated wake events, IndexedDB remounts, mixed timers, interruptions, clock rollback, schedules, English and Hinglish examples, and retrospective confirmation. Real-device speech recognition remains unverified. Use explicit past ranges within a local day or a recent duration up to 24 hours.

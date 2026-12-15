@@ -10,14 +10,11 @@ export function liveSegment(
   now = Date.now(),
 ): Segment | undefined {
   if (activity.status !== "running" || activity.runningSince === null) return;
-  const end = Math.max(
-    activity.runningSince,
-    Math.min(
-      safeNow(now),
-      activity.scheduledEndAt ??
-        activity.runningSince + activity.plannedMs - activity.elapsedMs,
-    ),
-  );
+  const deadline = activity.scheduledEndAt ??
+    activity.runningSince + activity.plannedMs - activity.elapsedMs;
+  const end = activity.mode === "elapsed"
+    ? safeNow(now)
+    : Math.min(safeNow(now), deadline);
   return end > activity.runningSince
     ? { start: activity.runningSince, end }
     : undefined;
@@ -29,12 +26,30 @@ export function elapsedMs(activity: Activity, now = Date.now()): number {
   return activity.elapsedMs + (live ? live.end - live.start : 0);
 }
 
-export function remainingMs(activity: Activity, now = Date.now()): number {
+function countdownMs(activity: Activity, now: number, elapsed = elapsedMs(activity, now)): number {
   if (activity.scheduledEndAt !== undefined)
     return activity.status === "finished" || activity.status === "expired"
       ? 0
       : Math.max(0, activity.scheduledEndAt - safeNow(now));
-  return Math.max(0, activity.plannedMs - elapsedMs(activity, now));
+  return Math.max(0, activity.plannedMs - elapsed);
+}
+
+/** Clock contract for the dashboard. Elapsed tracking has no deadline or progress fraction. */
+export function timerReading(activity: Activity, now = Date.now()) {
+  const elapsed = elapsedMs(activity, now);
+  const remaining = activity.mode === "elapsed" ? null : countdownMs(activity, now, elapsed);
+  return {
+    mode: activity.mode ?? "countdown",
+    elapsedMs: elapsed,
+    remainingMs: remaining,
+    displayMs: remaining ?? elapsed,
+    progress: remaining === null ? null : Math.max(0, 1 - remaining / activity.plannedMs),
+  } as const;
+}
+
+/** Numeric countdown budget for legacy callers. Use timerReading to distinguish no target. */
+export function remainingMs(activity: Activity, now = Date.now()): number {
+  return activity.mode === "elapsed" ? 0 : countdownMs(activity, now);
 }
 
 function settle(activity: Activity, now: number, pause: boolean): Activity {
@@ -50,7 +65,7 @@ function settle(activity: Activity, now: number, pause: boolean): Activity {
   const expired =
     activity.scheduledEndAt !== undefined
       ? deadlinePassed
-      : elapsed >= activity.plannedMs;
+      : activity.mode !== "elapsed" && elapsed >= activity.plannedMs;
   if (!pause && !expired) return activity;
   return {
     ...activity,
@@ -93,6 +108,14 @@ function clearScheduledReturns(data: AppData, activityId?: string): AppData {
 
 const earliestNextStart = (activity: Activity, now: number) =>
   Math.max(now, activity.startedAt, activity.segments.at(-1)?.end ?? 0);
+
+/** A clock rollback must not replay saved intervals, even when switching IDs. */
+function nextIntervalStart(data: AppData, now: number) {
+  const last = data.activities.reduce(
+    (at, a) => Math.max(at, a.segments.at(-1)?.end ?? 0), now,
+  );
+  return (data.timeRecords ?? []).reduce((at, r) => Math.max(at, r.end), last);
+}
 
 /** Bind legacy unfinished records once. Recorded intervals and existing deadline snapshots stay intact. */
 function withScheduledDeadline(data: AppData, activity: Activity): Activity {
@@ -159,7 +182,8 @@ export function suggestCategory(data: AppData, name: string): string {
 
 export interface StartActivityInput {
   name: string;
-  durationMin: number;
+  /** Omit for manual, open-ended tracking. Scheduled starts always have a duration. */
+  durationMin?: number;
   categoryId?: string;
   scheduleKey?: string;
   scheduledEndAt?: number;
@@ -190,9 +214,11 @@ export function startActivity(
     );
   if (!input.name.trim()) throw new Error("Give your activity a name.");
   if (
-    !Number.isFinite(input.durationMin) ||
-    input.durationMin <= 0 ||
-    (input.durationMin > 1440 && input.scheduledEndAt === undefined)
+    input.durationMin === undefined
+      ? input.scheduleKey !== undefined
+      : !Number.isFinite(input.durationMin) ||
+        input.durationMin <= 0 ||
+        (input.durationMin > 1440 && input.scheduledEndAt === undefined)
   )
     throw new Error("Choose a duration between 1 minute and 24 hours.");
   if (
@@ -203,6 +229,14 @@ export function startActivity(
   const running = data.activities.find(
     (activity) => activity.status === "running",
   );
+  const name = input.name.trim().slice(0, 200);
+  if (
+    running && !input.scheduleKey &&
+    running.name.toLowerCase() === name.toLowerCase() &&
+    (!input.categoryId || input.categoryId === running.categoryId) &&
+    (input.durationMin === undefined || running.plannedMs === input.durationMin * MINUTE) &&
+    (running.mode === "elapsed" || countdownMs(running, now) > 0)
+  ) return data;
   const interrupted = running && withScheduledDeadline(data, running);
   const returnsTo =
     input.scheduledEndAt !== undefined &&
@@ -217,15 +251,17 @@ export function startActivity(
   const paused = transform(source, (activity) =>
     settle(withScheduledDeadline(data, activity), now, true),
   );
+  const start = nextIntervalStart(paused, now);
   const activity: Activity = {
     id: crypto.randomUUID(),
-    name: input.name.trim().slice(0, 200),
+    name,
     categoryId: input.categoryId ?? suggestCategory(data, input.name),
-    plannedMs: input.durationMin * MINUTE,
+    ...(input.durationMin === undefined ? { mode: "elapsed" as const } : {}),
+    plannedMs: (input.durationMin ?? 0) * MINUTE,
     elapsedMs: 0,
     status: "running",
-    startedAt: now,
-    runningSince: now,
+    startedAt: start,
+    runningSince: start,
     segments: [],
     ...(input.scheduleKey ? { scheduleKey: input.scheduleKey } : {}),
     ...(input.scheduledEndAt !== undefined
@@ -263,7 +299,7 @@ function resume(
   const original = data.activities.find((activity) => activity.id === id);
   if (!original || original.status !== "paused") return data;
   const target = withScheduledDeadline(data, original);
-  if (remainingMs(target, now) <= 0)
+  if (target.mode !== "elapsed" && countdownMs(target, now) <= 0)
     return transform(data, (activity) =>
       activity.id === id ? settle(target, now, false) : activity,
     );
@@ -276,7 +312,7 @@ function resume(
       ? {
           ...activity,
           status: "running",
-          runningSince: earliestNextStart(activity, now),
+          runningSince: earliestNextStart(activity, nextIntervalStart(paused, now)),
         }
       : activity,
   );
@@ -377,6 +413,8 @@ export function addTime(
   const reconciled = reconcileTimers(data, now);
   const target = reconciled.activities.find((activity) => activity.id === id);
   if (!target || target.status === "finished") return reconciled;
+  if (target.mode === "elapsed")
+    return setTarget(reconciled, target, elapsedMs(target, now) + minutes * MINUTE, now);
   if (target.scheduleKey !== undefined)
     throw new Error(
       "Scheduled deadlines stay fixed. Reschedule the activity or start a separate manual timer.",
@@ -394,7 +432,7 @@ export function addTime(
           ...(activity.status === "expired"
             ? {
                 status: "running" as const,
-                runningSince: earliestNextStart(activity, now),
+                runningSince: earliestNextStart(activity, nextIntervalStart(base, now)),
               }
             : {}),
         }
@@ -418,9 +456,12 @@ export function changeDuration(
     throw new Error(
       "Scheduled deadlines stay fixed. Reschedule the activity or start a separate manual timer.",
     );
-  now = safeNow(now);
+  return setTarget(data, target, durationMin * MINUTE, safeNow(now));
+}
+
+function setTarget(data: AppData, target: Activity, plannedMs: number, now: number): AppData {
   const settled = settle(target, now, true);
-  const plannedMs = durationMin * MINUTE;
+  const { mode: _mode, ...countdown } = settled;
   const expired = settled.elapsedMs >= plannedMs;
   const status = expired
     ? "expired"
@@ -428,9 +469,9 @@ export function changeDuration(
       ? "running"
       : "paused";
   return transform(data, (activity) =>
-    activity.id === id
+    activity.id === target.id
       ? {
-          ...settled,
+          ...countdown,
           plannedMs,
           status,
           runningSince:
