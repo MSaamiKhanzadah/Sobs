@@ -1,4 +1,5 @@
 import type { Activity, AppData } from "../types";
+import { normalizeCasualCommand } from "./casual-commands.ts";
 import {
   resolveScheduling,
   type ScheduleContext,
@@ -250,7 +251,7 @@ export function resolveConversation(
 ): ConversationResult {
   const active = expireConversation(previous, env.now);
   const state: ConversationState = { ...active, pending: null };
-  let text = normalizeInput(input, env.assistantName);
+  let text = normalizeCasualCommand(normalizeInput(input, env.assistantName));
   const accountability = resolveAccountability(
     text,
     active,
@@ -310,7 +311,7 @@ export function resolveConversation(
   if (yes && pending) {
     return ask(state, { ...pending, expiresAt });
   }
-  if (yes || no)
+  if (yes || (no && !/^keep going$/i.test(text)))
     return reply(
       state,
       "There isn't a pending confirmation. What would you like to do?",

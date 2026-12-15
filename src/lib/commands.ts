@@ -1,4 +1,5 @@
 import type { ScheduleDraft } from "../types";
+import { normalizeCasualCommand } from "./casual-commands.ts";
 
 /** Language-specific parsing is isolated here so another locale can be added without changing timer behavior. */
 export type Command =
@@ -49,6 +50,11 @@ const smallNumbers: Record<string, number> = {
 
 function numberValue(raw: string): number | null {
   const value = raw.trim().toLowerCase();
+  const hinglish: Record<string, number> = {
+    ek: 1, do: 2, teen: 3, chaar: 4, paanch: 5,
+    das: 10, pandrah: 15, bees: 20, aadha: 0.5,
+  };
+  if (Object.hasOwn(hinglish, value)) return hinglish[value];
   if (/^\d+(?:\.\d+)?$/.test(value)) return Number(value);
   if (/^(?:a|an)$/.test(value)) return 1;
   const words = value.replace(/-/g, " ").split(/\s+/);
@@ -75,7 +81,13 @@ export function parseDuration(
     .toLowerCase()
     .trim()
     .replace(/-/g, " ")
+    .replace(/\b(?:minut|minutein)\b/g, "minutes")
+    .replace(/\bghant[ae]\b/g, "hours")
     .replace(/\s+/g, " ");
+  if (/^(?:aadha ghanta|aadhe ghante)$/.test(raw.toLowerCase().trim())) return 30;
+  if (/^(?:dedh ghanta|dedh ghante)$/.test(raw.toLowerCase().trim())) return 90;
+  if (/^(?:paune ghanta|paune ghante)$/.test(raw.toLowerCase().trim())) return 45;
+  if (/^(?:one and a half hours?|an? hour and a half)$/.test(value)) return 90;
   if (/^(?:half (?:an? )?hour|a half hour)$/.test(value)) return 30;
   if (/^(?:(?:a )?quarter (?:of )?(?:an? )?hour)$/.test(value)) return 15;
   if (/^(?:an?|one) and a half hours?$/.test(value)) return 90;
@@ -191,7 +203,7 @@ export function parseActivityRequest(
   const durationFirst = normalized.match(
     /^(?:start|begin)\s+(?:an?\s+)?(.+?[ -](?:minutes?|mins?|hours?|hrs?))\s+(.+)$/i,
   );
-  if (durationFirst)
+  if (durationFirst && parseDuration(durationFirst[1]) !== null)
     return {
       name: cleanName(durationFirst[2].replace(/\s+session$/i, "")),
       duration: durationFirst[1],
@@ -336,14 +348,14 @@ function parseSchedule(text: string, now: Date): Command | null {
 }
 
 export function parseCommand(input: string, now = new Date()): Command {
-  const text = input
+  const text = normalizeCasualCommand(input
     .trim()
     .replace(/’/g, "'")
     .replace(/^[\s,]*(?:(?:hey|okay|ok)\s+)?(?:boss|sobs)[,\s]+/i, "")
     .replace(/^(?:please\s+)/i, "")
     .replace(/[.!?]+$/, "")
     .replace(/\s+please$/i, "")
-    .replace(/\s+/g, " ");
+    .replace(/\s+/g, " "));
   if (!text)
     return clarify(
       "Tell me an activity and a duration, like “Start studying Python for 30 minutes”.",
@@ -351,12 +363,12 @@ export function parseCommand(input: string, now = new Date()): Command {
   const value = text.toLowerCase().replace(/’/g, "'");
 
   if (
-    /^(?:(?:pause|hold)(?:\s+(?:it|(?:my |the |this )?(?:timer|activity|session)))?|hold on|stop counting for now)$/.test(
+    /^(?:(?:pause|hold)(?:\s+(?:it|(?:my |the |this )?(?:timer|activity|session)))?|hold on|stop counting for now|take a break|pause for now)$/.test(
       value,
     )
   )
     return { type: "pause" };
-  if (/^(?:carry on|start counting again)$/.test(value))
+  if (/^(?:carry on|start counting again|keep going|continue working)$/.test(value))
     return { type: "resume" };
   const resume = text.match(/^(?:resume|continue|restart)(?:\s+(.*))?$/i);
   if (resume) {
@@ -367,7 +379,7 @@ export function parseCommand(input: string, now = new Date()): Command {
     };
   }
   if (
-    /^(?:(?:stop|finish|end|complete)(?: (?:my|the|this))?(?: (?:current )?(?:timer|activity|session))?|i(?:'m| am) done(?:\s+.*)?|done|finished)$/.test(
+    /^(?:(?:stop|finish|end|complete)(?: (?:my|the|this))?(?: (?:current )?(?:timer|activity|session))?|i(?:'m| am) done(?:\s+.*)?|done|finished|stop tracking|end the timer)$/.test(
       value,
     )
   )
@@ -425,6 +437,9 @@ export function parseCommand(input: string, now = new Date()): Command {
 
   const scheduled = parseSchedule(text, now);
   if (scheduled) return scheduled;
+
+  if (/\b(?:then|phir)\b|\b(?:and|aur)\s+(?:start|stop|pause|resume|finish|add|extend|shuru|rok|band)\b/i.test(text))
+    return clarify("I heard more than one action. Tell me which action to do first.");
 
   const activity = parseActivityRequest(text);
   if (activity) {

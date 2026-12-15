@@ -85,6 +85,17 @@ export function resolveAccountability(
       command: { type: "accountability-record", name, start, end },
     };
   }
+  if (context.stage === "gap-confirm") {
+    const correction = text.match(/^(?:i meant|actually(?: i was)?|change (?:that|it) to)\s+(.+)$/i);
+    if (correction) {
+      const name = correction[1].trim();
+      if (name.length > 0 && name.length <= 200 && /\p{L}/u.test(name) && !parseDuration(name))
+        return ask(
+          { ...context, name },
+          `Should I record ${name} from ${formatTime(context.start)} to ${formatTime(context.end)} on ${localDate(context.start)}?`,
+        );
+    }
+  }
   if (!gap) return null;
   // Recognizable commands still belong to the normal timer and scheduling conversation.
   if (

@@ -25,6 +25,59 @@ const environment = (data: AppData, time = now) => ({
 const running = () =>
   startActivity(emptyData(), { name: "Python", durationMin: 30 }, now);
 
+test("casual English and bounded Hinglish controls preserve confirmation and target rules", () => {
+  const data = running();
+  for (const text of ["Take a break", "Pause for now", "Rok do", "Zara pause karo"])
+    assert.deepEqual(resolveConversation(text, emptyConversation(), environment(data)).command, { type: "pause" }, text);
+  const paused = pauseActivity(data, data.activities[0].id, now);
+  for (const text of ["Keep going", "Continue working", "Phir se chalu karo"])
+    assert.deepEqual(resolveConversation(text, emptyConversation(), environment(paused)).command, { type: "resume-id", activityId: data.activities[0].id }, text);
+  for (const text of ["Stop tracking", "End the timer", "Band karo", "Ho gaya"])
+    assert.equal(resolveConversation(text, emptyConversation(), environment(data)).state.pending?.kind, "finish", text);
+  for (const text of ["Aur paanch minute add do", "Paanch minute aur de do"])
+    assert.deepEqual(resolveConversation(text, emptyConversation(), environment(data)).command, { type: "extend-id", activityId: data.activities[0].id, minutes: 5 }, text);
+});
+
+test("casual starts retain activity names and ambiguous actions do not execute", () => {
+  for (const [text, name, durationMin] of [
+    ["Mujhe Python ke liye aadha ghanta padhna hai", "Python", 30],
+    ["Shuru karo Arabic for pandrah minute", "Arabic", 15],
+    ["Start reading for an hour and a half", "reading", 90],
+  ] as const)
+    assert.deepEqual(resolveConversation(text, emptyConversation(), environment(emptyData())).command, { type: "start", name, durationMin }, text);
+  for (const text of ["Pause and resume", "Start Python for ten minutes then stop", "Stop then start"])
+    assert.equal(resolveConversation(text, emptyConversation(), environment(running())).command?.type, "clarify", text);
+  assert.equal(resolveConversation("Start Python for thodi der", emptyConversation(), environment(emptyData())).command, null);
+  assert.equal(parseDuration("paanch minutes"), 5);
+  assert.equal(parseDuration("dedh ghanta"), 90);
+});
+
+test("references and corrected gap explanations remain bound to the original question", () => {
+  const data = running();
+  assert.equal(resolveConversation("Stop that", emptyConversation(), environment(data)).state.pending?.kind, "finish");
+  const paused = pauseActivity(data, data.activities[0].id, now);
+  assert.deepEqual(resolveConversation("Go back to Python", emptyConversation(), environment(paused)).command, { type: "resume-id", activityId: data.activities[0].id });
+  const question = {
+    ...emptyConversation(),
+    pending: {
+      kind: "accountability" as const,
+      question: "What were you doing?",
+      context: { stage: "gap-activity" as const, start: now - 300_000, end: now },
+      expiresAt: now + 30_000,
+    },
+  };
+  const first = resolveConversation("I was resting", question, environment(emptyData()));
+  assert.equal(first.state.pending?.kind, "accountability");
+  assert.equal(first.command, null);
+  const corrected = resolveConversation("Actually I was reading", first.state, environment(emptyData()));
+  assert.match(corrected.question!, /reading/);
+  assert.equal(corrected.command, null);
+  assert.deepEqual(resolveConversation("Yes", corrected.state, environment(emptyData())).command, {
+    type: "accountability-record", name: "reading", start: now - 300_000, end: now,
+  });
+  assert.equal(resolveConversation("Yes", corrected.state, environment(emptyData(), now + CONVERSATION_TIMEOUT_MS + 1)).command, null);
+});
+
 test("extension variations resolve to the same active timer with safe implied minutes", () => {
   const data = running();
   const snapshot = structuredClone(data);

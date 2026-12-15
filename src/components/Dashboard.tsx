@@ -13,7 +13,6 @@ import {
   Plus,
   Send,
   Sparkles,
-  Volume2,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import type { Activity, AppData, Occurrence, Preferences } from "../types";
@@ -27,6 +26,9 @@ interface Props {
   next?: Occurrence;
   speech: {
     supported: boolean;
+    wakeEnabled: boolean;
+    toggleWake: () => void;
+    micStatus: string;
     listening: boolean;
     speaking: boolean;
     error: string | null;
@@ -276,15 +278,28 @@ export default function Dashboard(p: Props) {
               )}
             </button>
           </div>
-          <div className="mic-caption">
-            {p.speech.listening
-              ? "Listening… go ahead."
-              : p.speech.speaking
-                ? "Speaking… tap the mic to interrupt."
-                : p.speech.supported
-                  ? "Tap to talk to " + p.preferences.assistantName
-                  : "Your keyboard works here, too."}
+          <div className="mic-caption" role="status">
+            {p.speech.micStatus || (p.speech.supported
+              ? "Tap to talk to " + p.preferences.assistantName
+              : "Your keyboard works here, too.")}
           </div>
+          {p.speech.supported && (
+            <div className="wake-control">
+              <label>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={p.speech.wakeEnabled}
+                  onChange={p.speech.toggleWake}
+                  aria-describedby="wake-note"
+                />
+                Listen for “Sobs”
+              </label>
+              <small id="wake-note">
+                While this tab is visible, your browser may send audio to its speech service.
+              </small>
+            </div>
+          )}
           {p.lastCommand && (
             <p className="recognized-command" aria-label="Last command">
               You said: “{p.lastCommand}”
@@ -355,9 +370,6 @@ export default function Dashboard(p: Props) {
               {p.speech.error}
             </p>
           )}
-          <div className="voice-note">
-            <Volume2 size={12} /> Browser voice · English commands
-          </div>
         </section>
       </div>
       <div className="dashboard-bottom">

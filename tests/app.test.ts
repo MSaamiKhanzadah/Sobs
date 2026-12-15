@@ -1242,6 +1242,44 @@ test("the real React app connects text commands, IndexedDB, schedules, history, 
         await finishSpeech();
         await deliver("Yes");
         assert.equal((await readStored()).schedules.length, count + 1);
+
+        await finishSpeech();
+        await navigate("Dashboard");
+        const wake = labelInput("Listen for");
+        const initialCount = (await readStored()).activities.length;
+        const spoken = utterances.length;
+        await click(wake);
+        assert.equal(wake.checked, true);
+        assert.match(document.querySelector(".mic-caption")!.textContent!, /Listening for/);
+        await deliver("start a 30-minute timer");
+        assert.equal((await readStored()).activities.length, initialCount);
+        await deliver("Sobs, start a 30-minute timer", true);
+        const afterWake = await readStored();
+        assert.equal(afterWake.activities.length, initialCount + 1);
+        assert.equal(afterWake.activities.at(-1)?.plannedMs, 30 * 60000);
+        assert.equal(utterances.length, spoken + 1);
+        assert.match(utterances.at(-1)!.text, /started/);
+        await finishSpeech();
+
+        await deliver("Sobs!", true);
+        assert.equal(utterances.at(-1)!.text, "Yes, boss?");
+        assert.equal(utterances.length, spoken + 2);
+        await finishSpeech();
+        await deliver("Add five more minutes", true);
+        assert.equal((await readStored()).activities.at(-1)?.plannedMs, 35 * 60000);
+        await finishSpeech();
+        await deliver("Sobs, stop this timer");
+        await finishSpeech();
+        await deliver("Yes", true);
+        assert.equal((await readStored()).activities.at(-1)?.status, "finished");
+        await finishSpeech();
+        await command("What's next?");
+        await finishSpeech();
+        assert.match(document.querySelector(".mic-caption")!.textContent!, /Listening for/);
+        await navigate("History");
+        await click(button("Turn off wake listening"));
+        assert.equal(Recognition.instances.at(-1)?.onresult, null);
+        assert.equal(overlap, false);
       },
     );
     await t.test(

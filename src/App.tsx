@@ -76,9 +76,9 @@ import {
   emptyConversation,
   expireConversation,
   rememberTimer,
-  resolveConversation,
   type ConversationState,
 } from "./lib/conversation";
+import { prepareAssistantTurn } from "./lib/assistant-turn";
 import { useSpeech } from "./hooks/useSpeech";
 import {
   getDueReminders,
@@ -523,40 +523,24 @@ export default function App() {
         .slice()
         .reverse()
         .find((a) => a.status === "paused");
-    const previous = expireConversation(conversationRef.current, Date.now());
-    const answeringCheckIn = previous.pending?.kind === "accountability";
-    const result = resolveConversation(text, conversationRef.current, {
-      data: d,
-      now: Date.now(),
-      assistantName: preferences.assistantName,
-    });
+    const turn = prepareAssistantTurn(
+      text,
+      byVoice,
+      conversationRef.current,
+      d,
+      preferences,
+      Date.now(),
+    );
+    const { result, preserveQuestion } = turn;
     lastPrompt.current = undefined;
-    if (
-      (result.command?.type === "accountability-resume" ||
-        (preferences.proactiveEnabled &&
-          (answeringCheckIn || d.accountability?.attempts))) &&
-      (result.question || (result.command && result.command.type !== "clarify"))
-    ) {
+    if (turn.resetCheckIn) {
       commit((current) =>
         resetAccountability(current, preferences, Date.now()),
       );
     }
-    const preserveQuestion = Boolean(
-      previous.pending &&
-      !answeringCheckIn &&
-      (result.command?.type === "accountability-dnd" ||
-        result.command?.type === "accountability-resume"),
-    );
-    updateConversation(preserveQuestion ? previous : result.state);
+    updateConversation(turn.nextConversation);
     if (result.question) {
-      say(
-        result.question,
-        true,
-        byVoice ||
-          !(
-            answeringCheckIn || result.state.pending?.kind === "accountability"
-          ),
-      );
+      say(result.question, true, turn.listenForQuestion);
       return;
     }
     if (result.reply) {
@@ -1072,6 +1056,17 @@ export default function App() {
           </div>
         </header>
         <main className="main-content">
+          {page !== "Dashboard" && speech.wakeEnabled && (
+            <div className="assistant-response">
+              <p role="status">{speech.speaking ? "Speaking…" : speech.micStatus}</p>
+              <button className="text-button" onClick={speech.toggleWake}>
+                Turn off wake listening
+              </button>
+            </div>
+          )}
+          {page !== "Dashboard" && speech.error && (
+            <p role="alert" className="voice-error">{speech.error}</p>
+          )}
           {storageError && (
             <div className="error-banner" role="alert">
               <span>{storageError}</span>
@@ -1617,8 +1612,9 @@ export default function App() {
           onClose={() => setHelp(false)}
         >
           <p className="modal-intro">
-            Tap the microphone or type in the dashboard. English commands work
-            in a few natural variations.
+            Tap the mic or type on the dashboard. For hands-free commands, turn
+            on Listen for “Sobs” and keep this tab visible. Say “Sobs” and wait
+            for the prompt, or say “Sobs, start a 30-minute timer” in one go.
           </p>
           <div className="command-examples">
             {[

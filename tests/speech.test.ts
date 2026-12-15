@@ -52,7 +52,7 @@ test("native speech sessions are bounded, interruptible, and deliver each comman
     onstart: (() => void) | null = null;
     onend: (() => void) | null = null;
     onerror: ((event: { error: string }) => void) | null = null;
-    onresult: ((event: { results: unknown[] }) => void) | null = null;
+    onresult: ((event: { resultIndex?: number; results: unknown[] }) => void) | null = null;
     stopped = false;
     aborted = false;
     constructor() {
@@ -435,6 +435,163 @@ test("native speech sessions are bounded, interruptible, and deliver each comman
         assert.equal(Recognition.instances.length, before);
       },
     );
+
+    const final = (transcript: string) => Object.assign([{ transcript }], { isFinal: true });
+    const hear = (text: string) =>
+      call(() => latestRecognition().onresult!({ results: [final(text)] }));
+
+    await t.test("wake mode ignores ambient audio, old results and late callbacks", async () => {
+      const before = transcripts.length;
+      const spoken = utterances.length;
+      await call(api.toggleWake);
+      const wake = latestRecognition();
+      assert.equal(wake.continuous, true);
+      const deliver = wake.onresult!;
+      await call(() => {
+        advance(60_000);
+        deliver({ results: [Object.assign([{ transcript: "Sobs" }], { isFinal: false })] });
+        deliver({ resultIndex: 1, results: [final("Sobs"), final("start timer")] });
+        deliver({ results: [final("someone sobs"), final("Sobsidian"), final("Yes, boss?")] });
+      });
+      assert.equal(utterances.length, spoken);
+      assert.equal(transcripts.length, before);
+      assert.equal(api.transcript, transcripts.at(-1));
+      await hear("Hey, SOBS.");
+      assert.equal(latestUtterance().text, "Yes, boss?");
+      assert.equal(wake.aborted, true);
+      await call(() => {
+        deliver({ results: [final("Sobs, pause")] });
+        advance(1_000);
+      });
+      assert.equal(latestRecognition(), wake);
+      await call(finishSpeech);
+      await call(() => advance(150));
+      assert.equal(latestRecognition().continuous, false);
+      await call(() => advance(8_500));
+      assert.equal(latestRecognition().continuous, true);
+      assert.equal(transcripts.length, before);
+      await call(() => latestRecognition().onresult!({
+        results: [final("Sobs"), final("start reading for ten minutes")],
+      }));
+      assert.deepEqual(transcripts.slice(before), ["start reading for ten minutes"]);
+      await call(api.toggleWake);
+      const count = Recognition.instances.length;
+      await call(() => advance(10_000));
+      assert.equal(Recognition.instances.length, count);
+    });
+
+    await t.test("manual takeover waits for native disconnect and can interrupt the prompt", async () => {
+      await call(api.toggleWake);
+      const wake = latestRecognition();
+      wake.abort = () => { wake.aborted = true; };
+      await call(api.startListening);
+      assert.equal(wake.aborted, true);
+      assert.equal(latestRecognition(), wake);
+      await call(() => wake.onend!());
+      assert.equal(latestRecognition().continuous, false);
+      await hear("Pause");
+      assert.equal(transcripts.at(-1), "Pause");
+      await call(() => advance(500));
+      await hear("Sobs");
+      const late = latestUtterance().onend!;
+      await call(api.startListening);
+      const manual = latestRecognition();
+      await call(() => { late(); advance(500); });
+      assert.equal(latestRecognition(), manual);
+      assert.equal(audioPlaying, false);
+      await call(api.stopListening);
+      await call(() => advance(500));
+      assert.equal(latestRecognition().continuous, true);
+      await call(api.toggleWake);
+    });
+
+    await t.test("a missing playback end event or a late prompt cannot open a command window", async () => {
+      await call(api.toggleWake);
+      await hear("Sobs");
+      const stale = latestUtterance().onend!;
+      await call(() => advance(30_000));
+      assert.equal(audioPlaying, false);
+      assert.equal(latestRecognition().continuous, true);
+      const count = transcripts.length;
+      await hear("Start a timer for ten minutes");
+      assert.equal(transcripts.length, count);
+      await hear("Sobs");
+      const interrupted = latestUtterance().onend!;
+      await call(api.toggleWake);
+      const before = Recognition.instances.length;
+      await call(() => {
+        stale();
+        interrupted();
+        advance(30_000);
+      });
+      assert.equal(Recognition.instances.length, before);
+      assert.equal(api.wakeEnabled, false);
+    });
+
+    await t.test("visibility, silence and disconnects recover only with opt-in", async () => {
+      await call(api.toggleWake);
+      const first = latestRecognition();
+      const visibility = (hidden: boolean) => call(() => {
+        Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+        document.dispatchEvent(new browser.Event("visibilitychange"));
+        advance(2_000);
+      });
+      await visibility(true);
+      assert.equal(first.aborted, true);
+      assert.equal(latestRecognition(), first);
+      await visibility(false);
+      assert.notEqual(latestRecognition(), first);
+      const second = latestRecognition();
+      await call(() => {
+        second.onerror!({ error: "no-speech" });
+        advance(2_000);
+      });
+      assert.notEqual(latestRecognition(), second);
+      await call(() => {
+        latestRecognition().onend!();
+        advance(2_000);
+        latestRecognition().onend!();
+        advance(2_000);
+      });
+      assert.equal(api.wakeEnabled, false);
+      assert.match(api.error, /repeatedly/);
+      await visibility(true);
+      const count = Recognition.instances.length;
+      await visibility(false);
+      assert.equal(Recognition.instances.length, count);
+    });
+
+    await t.test("permission and device failures disarm wake listening without retrying", async () => {
+      for (const error of ["not-allowed", "service-not-allowed", "audio-capture", "network"]) {
+        await call(api.toggleWake);
+        const failed = latestRecognition();
+        await call(() => { failed.onerror!({ error }); advance(60_000); });
+        assert.equal(latestRecognition(), failed);
+        assert.equal(api.wakeEnabled, false);
+        assert.ok(api.error);
+      }
+      await call(api.startListening);
+      assert.equal(api.listening, true);
+      await call(api.stopListening);
+    });
+
+    await t.test("muted wake prompt switches to a bounded command and off cancels it", async () => {
+      prefs = { ...prefs, speechEnabled: false };
+      await render();
+      const spoken = utterances.length;
+      await call(api.toggleWake);
+      await hear("Sobs");
+      await call(() => advance(150));
+      assert.equal(utterances.length, spoken);
+      assert.match(api.micStatus, /Yes, boss/);
+      const active = latestRecognition();
+      await call(api.toggleWake);
+      await call(() => advance(20_000));
+      assert.equal(active.aborted, true);
+      assert.equal(latestRecognition(), active);
+      prefs = { ...prefs, speechEnabled: true };
+      await render();
+    });
 
     await t.test(
       "unmount invalidates pending audio callbacks and releases listeners",
