@@ -2252,3 +2252,68 @@ strong {
   }
 }
 }
+
+@layer components {
+  .voice-shell { min-height: 100dvh; background: var(--bg); }
+  .workspace { max-width: 960px; margin: auto; padding: 0 clamp(16px, 4vw, 36px); }
+  .compact-header nav, .day-header, .day-row, .next-link, .home-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .compact-header nav { min-height: 74px; flex-wrap: wrap; gap: 4px; padding: 10px 0; }
+  .home-link { margin-right: auto; font-size: 21px; font-weight: 650; letter-spacing: -.7px; gap: 7px; }
+  .home-link span { color: var(--accent); font-size: 30px; }
+  .compact-header .icon-button, .voice-home .icon-button, .command-form button {
+    width: 44px; height: 44px; flex: none; color: var(--accent);
+  }
+  .compact-header [aria-current].icon-button { background: var(--green-light); }
+  .workspace-content { padding: 12px 0 24px; }
+  .workspace .app-footer { justify-content: center; border: none; color: var(--muted); font-size: 11px; }
+  .voice-home { width: min(100%, 460px); margin: auto; padding-top: clamp(12px, 8vh, 96px); overflow-wrap: anywhere; }
+  .voice-home:has(.current-session), .voice-home:has(.pending-question) { padding-top: 0; }
+  .voice-home .mic-area { height: 184px; }
+  .voice-home .mic-orbit { width: 146px; height: 146px; border-color: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .voice-home .orbit-two { width: 180px; height: 180px; }
+  .voice-home .mic-button {
+    width: 112px; height: 112px;
+    background: radial-gradient(circle at 32% 18%, #528866, #245540 70%);
+    box-shadow: 0 12px 34px #23573833, inset 0 1px 2px #ffffff52;
+    color: white;
+  }
+  .voice-home .mic-button:disabled { opacity: .65; }
+  .voice-home .is-listening .mic-button { background: #15735a; }
+  .voice-home .mic-caption { color: var(--text); margin: 16px 0 24px; font-size: 17px; font-weight: 550; }
+  .recognized-command, .voice-error { text-align: center; color: var(--muted); font-size: 14px; }
+  .voice-home .command-form { background: var(--surface); border: 1px solid var(--border); padding: 4px; border-radius: 28px; margin-bottom: 24px; }
+  .voice-home .command-form input { min-width: 0; flex: 1; font-size: 16px; color: var(--text); }
+  .voice-home .command-form button { border-radius: 50%; }
+  .command-form button[type="button"] { color: var(--muted); }
+  .command-form button:last-child:enabled { background: var(--accent); color: var(--accent-contrast); }
+  .day-row { width: 100%; text-align: left; padding: 14px 0; justify-content: space-between; }
+  .day-row small { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  .next-link { text-align: left; min-width: 0; }
+  .next-link svg { flex: none; }
+  .coverage { justify-content: flex-start; font-size: 14px; color: var(--muted); border-top: 1px solid var(--border); }
+  .coverage strong { margin-left: auto; color: var(--text); }
+  .voice-home .activity-title { font-size: 20px; letter-spacing: -.4px; margin: 0; }
+  .countdown { font-size: clamp(26px, 6vw, 34px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .voice-home .timer-controls { flex-wrap: wrap; gap: 6px; }
+  .voice-home .timer-controls .button { flex: auto; font-size: 13px; min-height: 44px; padding: 8px; }
+  .current-session .field-help { text-align: center; margin: 10px 0 18px; }
+  .voice-home .manual-start { margin: 8px auto 0; display: flex; min-height: 44px; font-size: 14px; }
+  .day-header { flex-wrap: wrap; }
+  .day-header h1 { margin: 0 auto 0 0; font-size: 28px; letter-spacing: -1px; }
+  .day-breakdown summary { cursor: pointer; padding: 16px 0; font-size: 14px; font-weight: 600; color: var(--accent); }
+  #actual-time { scroll-margin-top: 18px; border-top: 1px solid var(--border); padding-top: 20px; }
+  #actual-time > h2 { font-size: 21px; margin: 0 0 18px; }
+  @media (max-width: 520px) {
+    .day-header h1 { width: 100%; }
+    .day-header .button { flex: 1; }
+    .compact-header .stop-speaking { order: 1; }
+    #actual-time .summary-grid { display: flex; flex-direction: column; gap: 0; }
+    #actual-time .summary-card { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 12px; border-radius: 0; }
+    #actual-time .summary-card strong { margin: 0; font-size: 18px; }
+    #actual-time .summary-card small { grid-column: 1 / -1; }
+  }
+}

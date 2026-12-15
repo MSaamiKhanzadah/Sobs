@@ -131,7 +131,7 @@ export default function ActivityReportModal({
             setError("");
             if (invalidActual) {
               setError(
-                "Enter an actual duration within the available timer intervals. Adjust the intervals in History if you worked at another time.",
+                "Enter an actual duration within the available timer intervals. Adjust the intervals in My Day if you worked at another time.",
               );
               return;
             }
@@ -192,7 +192,7 @@ export default function ActivityReportModal({
             Up to {suggestedMinutes} minutes remain after outside-plan intervals
             and previously confirmed records. Enter 0 if none was done. A
             partial report uses the earliest available timer intervals; you can
-            edit exact times in History.
+            edit exact times in My Day.
           </p>
           <h3 className="mb-2 text-sm">
             Did you do anything outside your original plan?

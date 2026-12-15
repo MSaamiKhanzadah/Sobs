@@ -43,6 +43,7 @@ interface Props {
   data: AppData;
   now: number;
   onChange: (data: AppData) => void;
+  onReview: () => void;
   onStart: (occurrence: Occurrence) => void;
   date: string;
   onDateChange: (date: string) => void;
@@ -84,6 +85,7 @@ export default function Schedule({
   now,
   onChange,
   onStart,
+  onReview,
   date,
   onDateChange,
   planningStart,
@@ -368,14 +370,11 @@ export default function Schedule({
   };
   return (
     <div className="schedule-page">
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">A LITTLE STRUCTURE, MORE POSSIBILITY</p>
-          <h1>
-            Your schedule<span className="heading-dot">.</span>
-          </h1>
-          <p>Make room for what matters, one day at a time.</p>
-        </div>
+      <header className="day-header">
+        <h1>My Day</h1>
+        <button className="button secondary" onClick={onReview}>
+          Daily review
+        </button>
         <button className="button primary" onClick={() => openNew()}>
           <Plus size={17} /> Add activity
         </button>
@@ -461,9 +460,9 @@ export default function Schedule({
             scheduled · {durationLabel(plan.unscheduledMs)} unscheduled
           </span>
         </div>
-        <button className="button ghost" onClick={() => openNew()}>
-          <Plus size={15} /> Plan remaining time
-        </button>
+        <a className="text-button" href="#actual-time">
+          History ↓
+        </a>
       </div>
       <div
         className="day-overview mb-[24px] px-[20px] py-[18px] [&_p]:text-[11px] [&_p]:text-[var(--muted)] surface"
@@ -495,21 +494,7 @@ export default function Schedule({
             : ""}
         </p>
       </div>
-      {occurrences.length === 0 ? (
-        <div className="px-[24px] py-[58px] text-center [&_.empty-icon]:mx-auto [&_.empty-icon]:mb-[18px] [&_h3]:text-[19px] [&_h3]:tracking-[-0.5px] [&_p]:mx-auto [&_p]:mt-[10px] [&_p]:mb-[24px] [&_p]:max-w-[370px] [&_p]:text-[13px] [&_p]:leading-[1.7] [&_p]:text-[var(--muted)] schedule-mobile:px-[19px] schedule-mobile:py-[40px] surface">
-          <div className="empty-icon">
-            <CalendarDays size={29} />
-          </div>
-          <h3>A little room to make a plan.</h3>
-          <p>
-            00:00–24:00 is unscheduled. Start with one thing you want to make
-            time for.
-          </p>
-          <button className="button primary" onClick={() => openNew()}>
-            <Plus size={17} /> Plan your first activity
-          </button>
-        </div>
-      ) : (
+      {occurrences.length > 0 && (
         <div className="relative before:absolute before:top-[21px] before:bottom-[20px] before:left-[94px] before:w-px before:bg-[var(--border)] before:content-[''] schedule-mobile:before:left-[70px]">
           {entries.map((entry) => {
             if (entry.kind === "gap")
@@ -710,13 +695,6 @@ export default function Schedule({
           })}
         </div>
       )}
-      <div className="flex items-center gap-[12px] px-[12px] py-[20px] text-[11px] text-[var(--muted)] [&_svg]:shrink-0 [&_p]:m-0 [&_p]:leading-[1.7] schedule-mobile:pl-0">
-        <Repeat2 size={17} />
-        <p>
-          Plans can change. Recurring activities stay in place unless you choose
-          to move or skip an occurrence.
-        </p>
-      </div>
       {editor && !pending && (
         <Modal
           title={editor.original ? "Edit activity" : "Add an activity"}
