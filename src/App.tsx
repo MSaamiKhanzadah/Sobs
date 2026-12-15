@@ -357,6 +357,7 @@ export default function App() {
             first.name,
             now,
             first.start,
+            first.durationMin === 0,
           );
           updateConversation(question.state);
           say(question.question!, true, voiceUsedThisSession.current);
@@ -465,6 +466,10 @@ export default function App() {
     setReminderKeys((keys) => keys.filter((k) => k !== o.key));
   };
   const acceptReminder = (o: Occurrence) => {
+    if(!o.durationMin){
+      say("This is a start-only reminder. Set a duration to start a timer.");
+      return;
+    }
     const at = Date.now();
     if (o.start <= at) {
       startScheduled(o);
@@ -715,7 +720,7 @@ export default function App() {
         const o = nextScheduledOccurrence(d, Date.now());
         say(
           o
-            ? `Next is ${o.name} at ${formatTime(o.start)}, for ${o.durationMin} minutes.`
+            ? `Next is ${o.name} at ${formatTime(o.start)}${o.durationMin ? `, for ${o.durationMin} minutes` : ""}.`
             : "You have nothing else scheduled today.",
         );
         break;
@@ -850,7 +855,7 @@ export default function App() {
         o.key === key &&
         !o.completed &&
         !data?.activities.some((a) => a.scheduleKey === key) &&
-        o.start - preferences.upcomingMinutes * 60000 <= now,
+        o.start - (o.remindBeforeMin ?? preferences.upcomingMinutes) * 60000 <= now,
     );
     return o
       ? [{ ...o, accepted: delivery?.confirmedStartAt !== undefined }]
@@ -1028,13 +1033,13 @@ export default function App() {
                   : {o.name}
                 </strong>
                 <p>
-                  {o.accepted
+                  {o.durationMin===0 ? `Reminder at ${formatTime(o.start)}` : o.accepted
                     ? `Starts at ${formatTime(o.start)}. Your current activity will pause then.`
                     : `${formatTime(o.start)} · ${o.durationMin} minutes. Ready to start${o.start > now ? " then" : ""}? Your current timer will pause${o.start > now ? " at that time" : ""}.`}
                 </p>
               </div>
               <div className="banner-actions">
-                <button
+                {o.durationMin>0 && <button
                   className="button primary"
                   onClick={() =>
                     o.accepted ? startScheduled(o) : acceptReminder(o)
@@ -1045,7 +1050,7 @@ export default function App() {
                     : o.start > now
                       ? `Start at ${formatTime(o.start)}`
                       : "Start"}
-                </button>
+                </button>}
                 <button
                   className="button secondary"
                   onClick={() => snooze(o.key)}

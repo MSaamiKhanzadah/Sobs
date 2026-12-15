@@ -281,18 +281,18 @@ export default function Dashboard(p: Props) {
                 Up next ·{" "}
                 {localDate(p.next.start) !== today &&
                   new Date(p.next.start).toLocaleDateString() + " · "}
-                {formatTime(p.next.start)} · {p.next.durationMin} min
+                {formatTime(p.next.start)}{p.next.durationMin ? ` · ${p.next.durationMin} min` : " · Start only"}
               </small>
               <strong>{p.next.name}</strong>
             </span>
           </button>
-          <button
+          {p.next.durationMin>0 && <button
             className="icon-button"
             aria-label={`Start ${p.next.name}`}
             onClick={() => p.onStart(p.next!)}
           >
             <Play size={18} />
-          </button>
+          </button>}
         </div>
       )}
       <button className="day-row coverage" onClick={p.onSchedule}>

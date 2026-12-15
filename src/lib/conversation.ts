@@ -44,6 +44,7 @@ export type PendingQuestion =
     });
 
 export interface ConversationState {
+  recentSchedule?: { key: string; at: number };
   pending: PendingQuestion | null;
   recentTimer: { activityId: string; at: number } | null;
 }

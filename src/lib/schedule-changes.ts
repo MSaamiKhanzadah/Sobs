@@ -43,7 +43,25 @@ function applyActions(data: AppData, actions: ScheduleAction[]): AppData {
     if (action.kind === "add") {
       if (next.schedules.some((s) => s.id === action.item.id))
         throw new Error("This schedule has already been saved.");
-      next = { ...next, schedules: [...next.schedules, action.item] };
+      const item = action.item;
+      if (
+        next.schedules.some(
+          (s) =>
+            s.name.trim().toLowerCase() === item.name.trim().toLowerCase() &&
+            s.date === item.date &&
+            s.startTime === item.startTime &&
+            s.repeat === item.repeat &&
+            [...s.weekdays].sort().join() ===
+              [...item.weekdays].sort().join() &&
+            !next.overrides.some(
+              (o) =>
+                o.key === s.id + ":" + s.date &&
+                (o.skipped || (o.startTime && o.startTime !== item.startTime)),
+            ),
+        )
+      )
+        throw new Error("That activity is already scheduled at that time.");
+      next = { ...next, schedules: [...next.schedules, item] };
     } else if (action.kind === "update-series") {
       if (!next.schedules.some((s) => s.id === action.item.id))
         throw new Error("That series is no longer available.");
@@ -176,7 +194,8 @@ export function commitProposal(
       before &&
       after &&
       before.start === after.start &&
-      before.end === after.end
+      before.end === after.end &&
+      before.remindBeforeMin === after.remindBeforeMin
     );
   });
   return { ...result.data, reminders };

@@ -540,9 +540,20 @@ function validateData(value: unknown): AppData {
         durationMin: numberValue(
           schedule.durationMin,
           "schedule duration",
-          1,
-          1440,
+          schedule.startOnly === true ? 0 : 1,
+          schedule.startOnly === true ? 0 : 1440,
         ),
+        ...(schedule.startOnly === true ? { startOnly: true } : {}),
+        ...(schedule.remindBeforeMin !== undefined
+          ? {
+              remindBeforeMin: numberValue(
+                schedule.remindBeforeMin,
+                "advance reminder",
+                0,
+                1440,
+              ),
+            }
+          : {}),
         repeat,
         weekdays,
         categoryId: categoryValue(schedule.categoryId),
@@ -563,6 +574,16 @@ function validateData(value: unknown): AppData {
         key: textValue(override.key, "occurrence key", 200),
         ...(override.skipped !== undefined
           ? { skipped: bool(override.skipped, "skipped") }
+          : {}),
+        ...(override.remindBeforeMin !== undefined
+          ? {
+              remindBeforeMin: numberValue(
+                override.remindBeforeMin,
+                "changed reminder",
+                0,
+                1440,
+              ),
+            }
           : {}),
         ...(override.completed !== undefined
           ? { completed: bool(override.completed, "completed") }

@@ -68,11 +68,16 @@ export function getDailyPlan(data: AppData, date: string) {
   const end = dateAt(shiftDate(date, 1), "00:00");
   const occurrences = [-2, -1, 0]
     .flatMap((offset) => occurrencesForDate(data, shiftDate(date, offset)))
-    .filter((o) => o.start < end && o.end > start)
+    .filter(
+      (o) =>
+        o.start < end &&
+        (o.end > start || (o.durationMin === 0 && o.start === start)),
+    )
     .sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
   const gaps: { start: number; end: number }[] = [];
   let cursor = start;
   for (const o of occurrences) {
+    if (!o.durationMin) continue;
     const clippedStart = Math.max(start, o.start);
     if (clippedStart > cursor) gaps.push({ start: cursor, end: clippedStart });
     cursor = Math.max(cursor, Math.min(end, o.end));
@@ -146,6 +151,9 @@ export function occurrencesForDate(data: AppData, date: string): Occurrence[] {
         {
           ...item,
           date,
+          ...(override?.remindBeforeMin !== undefined
+            ? { remindBeforeMin: override.remindBeforeMin }
+            : {}),
           name: override?.name ?? item.name,
           startTime,
           durationMin,
@@ -192,7 +200,9 @@ export function overlaps(
   a: Pick<Occurrence, "start" | "end">,
   b: Pick<Occurrence, "start" | "end">,
 ): boolean {
-  return a.start < b.end && b.start < a.end;
+  return (
+    a.end > a.start && b.end > b.start && a.start < b.end && b.start < a.end
+  );
 }
 export function conflictsFor(
   data: AppData,
@@ -327,6 +337,9 @@ export function editScheduleOccurrence(
       occurrence.categoryId,
     ),
     fixed: occurrence.fixed,
+    ...(occurrence.remindBeforeMin !== undefined
+      ? { remindBeforeMin: occurrence.remindBeforeMin }
+      : {}),
   };
   let next = updateOverride(data, occurrence.key, { skipped: true });
   next = { ...next, schedules: [...next.schedules, replacement] };

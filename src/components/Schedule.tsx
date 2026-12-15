@@ -200,6 +200,10 @@ export default function Schedule({
   };
   const save = () => {
     if (!editor) return;
+    if (editor.original?.durationMin === 0 && editor.endTime === editor.startTime) {
+      setError("Choose an end time to convert this reminder to a timed activity, or move it by command.");
+      return;
+    }
     let durationMin: number;
     try {
       durationMin = durationFromTimes(
@@ -260,6 +264,7 @@ export default function Schedule({
         weekdays: editor.weekdays,
         categoryId: editor.categoryId,
         fixed: editor.fixed,
+        ...(editor.original?.remindBeforeMin!==undefined?{remindBeforeMin:editor.original.remindBeforeMin}:{}),
         endTime: editor.endTime,
         ...(editor.repeat !== "none" && editor.endDate
           ? { endDate: editor.endDate }
@@ -527,7 +532,7 @@ export default function Schedule({
                       {o.start < plan.start ? "00:00" : formatTime(o.start)}
                     </strong>
                     <span>
-                      {o.end >= plan.end ? "24:00" : formatTime(o.end)}
+                      {o.durationMin ? (o.end >= plan.end ? "24:00" : formatTime(o.end)) : null}
                     </span>
                   </div>
                   <div
@@ -578,7 +583,7 @@ export default function Schedule({
                       <div className="flex flex-wrap gap-[14px] text-[11px] text-[var(--muted)] [&>span]:inline-flex [&>span]:items-center [&>span]:gap-[5px] [&_i]:size-[6px] [&_i]:rounded-full schedule-mobile:gap-[7px] schedule-mobile:text-[10px]">
                         <span>
                           <Clock3 size={13} />
-                          {o.durationMin} min
+                          {o.durationMin ? o.durationMin+" min" : "Start only"}
                         </span>
                         {category && (
                           <span>
@@ -605,7 +610,7 @@ export default function Schedule({
                       </div>
                     </div>
                     <div className="flex items-center gap-[5px] schedule-mobile:gap-0 schedule-mobile:[&_.icon-button]:w-[28px]">
-                      {!o.completed && (
+                      {!o.completed && o.durationMin > 0 && (
                         <button
                           className="icon-button start-scheduled"
                           title="Start activity"

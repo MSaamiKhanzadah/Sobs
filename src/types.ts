@@ -71,10 +71,14 @@ export interface ScheduleItem {
   weekdays: number[];
   categoryId: string;
   fixed: boolean;
+  /** Zero minutes is reserved for explicit start-only reminders. */
+  startOnly?: boolean;
+  remindBeforeMin?: number;
   endDate?: string;
   endTime?: string;
 }
 export interface OccurrenceOverride {
+  remindBeforeMin?: number;
   key: string;
   skipped?: boolean;
   startTime?: string;
