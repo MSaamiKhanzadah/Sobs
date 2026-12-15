@@ -1,0 +1,463 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { createElement, act } from "react";
+import { build, stop } from "esbuild";
+import { JSDOM } from "jsdom";
+import { defaultPreferences } from "../src/lib/storage.ts";
+import type { Preferences } from "../src/types";
+
+test("native speech sessions are bounded, interruptible, and deliver each command once", async (t) => {
+  const output = path.resolve("artifacts/speech-test-hook.mjs");
+  await mkdir(path.dirname(output), { recursive: true });
+  try {
+    const result = await build({
+      entryPoints: [path.resolve("src/hooks/useSpeech.ts")],
+      bundle: true,
+      write: false,
+      platform: "node",
+      format: "esm",
+      packages: "external",
+      tsconfigRaw: {},
+      outfile: output,
+      logLevel: "silent",
+    });
+    await writeFile(output, result.outputFiles[0].contents);
+  } finally {
+    stop();
+  }
+  const dom = new JSDOM(
+    '<!doctype html><html><body><div id="root"></div></body></html>',
+    { url: "http://localhost:5173", pretendToBeVisual: true },
+  );
+  const browser = dom.window;
+  for (const key of ["window", "document", "navigator", "HTMLElement", "Event"])
+    Object.defineProperty(globalThis, key, {
+      value: key === "window" ? browser : browser[key],
+      configurable: true,
+      writable: true,
+    });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  class Recognition {
+    static instances: Recognition[] = [];
+    static failStart = false;
+    static failConstructor = false;
+    static stallStart = false;
+    lang = "";
+    continuous = true;
+    interimResults = true;
+    onstart: (() => void) | null = null;
+    onend: (() => void) | null = null;
+    onerror: ((event: { error: string }) => void) | null = null;
+    onresult: ((event: { results: unknown[] }) => void) | null = null;
+    stopped = false;
+    aborted = false;
+    constructor() {
+      if (Recognition.failConstructor) throw new Error("not supported");
+      Recognition.instances.push(this);
+    }
+    start() {
+      if (Recognition.failStart) throw new Error("gesture required");
+      if (!Recognition.stallStart) this.onstart?.();
+    }
+    stop() {
+      this.stopped = true;
+      this.onend?.();
+    }
+    abort() {
+      this.aborted = true;
+      this.onend?.();
+    }
+  }
+  class Utterance {
+    text: string;
+    lang = "";
+    rate = 1;
+    voice: unknown;
+    onstart: (() => void) | null = null;
+    onend: (() => void) | null = null;
+    onerror: ((event: { error: string }) => void) | null = null;
+    constructor(text: string) {
+      this.text = text;
+    }
+  }
+  const utterances: Utterance[] = [];
+  const selectedVoice = {
+    voiceURI: "local-english",
+    lang: "en-IN",
+    name: "Local English",
+    localService: true,
+  };
+  let voiceList = [selectedVoice];
+  let audioPlaying = false;
+  let failSpeech = false;
+  let cancelCount = 0;
+  const voiceListeners = new Set<() => void>();
+  const synthesis = {
+    getVoices: () => voiceList,
+    addEventListener: (_: string, callback: () => void) =>
+      voiceListeners.add(callback),
+    removeEventListener: (_: string, callback: () => void) =>
+      voiceListeners.delete(callback),
+    speak: (utterance: Utterance) => {
+      if (failSpeech) throw new Error("audio unavailable");
+      utterances.push(utterance);
+      audioPlaying = true;
+      utterance.onstart?.();
+    },
+    cancel: () => {
+      cancelCount++;
+      audioPlaying = false;
+    },
+  };
+  Object.defineProperty(browser, "SpeechRecognition", {
+    value: Recognition,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(browser, "speechSynthesis", {
+    value: synthesis,
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
+    value: Utterance,
+    configurable: true,
+  });
+
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  let clock = 0,
+    nextTimer = 1;
+  const timers = new Map<number, { at: number; callback: () => void }>();
+  globalThis.setTimeout = ((callback: () => void, delay = 0) => {
+    const id = nextTimer++;
+    timers.set(id, { at: clock + delay, callback });
+    return id;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: number) => {
+    timers.delete(id);
+  }) as typeof clearTimeout;
+  const advance = (ms: number) => {
+    const until = clock + ms;
+    while (true) {
+      const next = [...timers]
+        .filter(([, timer]) => timer.at <= until)
+        .sort((a, b) => a[1].at - b[1].at)[0];
+      if (!next) break;
+      clock = next[1].at;
+      timers.delete(next[0]);
+      next[1].callback();
+    }
+    clock = until;
+  };
+  const latestRecognition = () => Recognition.instances.at(-1)!;
+  const latestUtterance = () => utterances.at(-1)!;
+  const finishSpeech = () => {
+    audioPlaying = false;
+    latestUtterance().onend?.();
+  };
+  const transcripts: string[] = [];
+  const { useSpeech } = await import(pathToFileURL(output).href);
+  const { createRoot } = await import("react-dom/client");
+  let prefs: Preferences = {
+    ...defaultPreferences,
+    voiceURI: selectedVoice.voiceURI,
+    speechRate: 1.2,
+  };
+  let api: ReturnType<typeof useSpeech>;
+  function Harness() {
+    api = useSpeech(prefs, (text: string) => transcripts.push(text));
+    return null;
+  }
+  const root = createRoot(document.getElementById("root")!);
+  const render = async () => {
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+  };
+  const call = async (run: () => void) => {
+    await act(async () => run());
+  };
+  await render();
+  try {
+    await t.test(
+      "a final result is delivered exactly once and remains visible",
+      async () => {
+        await call(() => api.startListening());
+        const recognition = latestRecognition();
+        assert.equal(api.listening, true);
+        assert.equal(recognition.continuous, false);
+        assert.equal(recognition.interimResults, false);
+        const deliver = recognition.onresult!;
+        await call(() => {
+          deliver({
+            results: [
+              Object.assign([{ transcript: "Start Python for 30 minutes" }], {
+                isFinal: true,
+              }),
+            ],
+          });
+          deliver({
+            results: [
+              Object.assign([{ transcript: "Start Python for 30 minutes" }], {
+                isFinal: true,
+              }),
+            ],
+          });
+        });
+        assert.deepEqual(transcripts, ["Start Python for 30 minutes"]);
+        assert.equal(api.transcript, transcripts[0]);
+        assert.equal(api.listening, false);
+        assert.equal(recognition.aborted, true);
+      },
+    );
+
+    await t.test(
+      "questions wait for speech completion, listen once, then time out after eight seconds",
+      async () => {
+        const before = Recognition.instances.length;
+        await call(() =>
+          api.speak("How long would you like to study?", { followUp: true }),
+        );
+        assert.equal(api.speaking, true);
+        assert.equal(latestUtterance().voice, selectedVoice);
+        assert.equal(latestUtterance().rate, 1.2);
+        await call(() => advance(10_000));
+        assert.equal(
+          Recognition.instances.length,
+          before,
+          "Recognition must not start while speech is playing",
+        );
+        await call(finishSpeech);
+        assert.equal(api.speaking, false);
+        await call(() => advance(150));
+        assert.equal(Recognition.instances.length, before + 1);
+        assert.equal(api.listening, true);
+        await call(() => advance(7_999));
+        assert.equal(api.listening, true);
+        await call(() => advance(1));
+        assert.equal(api.listening, false);
+        assert.equal(latestRecognition().aborted, true);
+        assert.match(api.error, /Listening stopped/);
+        await call(() => advance(60_000));
+        assert.equal(
+          Recognition.instances.length,
+          before + 1,
+          "Timeout never restarts listening",
+        );
+      },
+    );
+
+    await t.test(
+      "tapping the microphone interrupts speech and invalidates stale end events",
+      async () => {
+        await call(() => api.speak("How long?", { followUp: true }));
+        const staleEnd = latestUtterance().onend!;
+        const before = Recognition.instances.length;
+        const beforeCancel = cancelCount;
+        await call(() => api.startListening());
+        assert.ok(cancelCount > beforeCancel);
+        assert.equal(audioPlaying, false);
+        assert.equal(api.speaking, false);
+        assert.equal(api.listening, true);
+        await call(() => {
+          staleEnd();
+          advance(200);
+        });
+        assert.equal(
+          Recognition.instances.length,
+          before + 1,
+          "An interrupted utterance cannot queue another recognizer",
+        );
+        await call(() => api.stopListening());
+      },
+    );
+
+    await t.test(
+      "Stop Speaking cancels both queued speech and pending follow-up listening",
+      async () => {
+        await call(() => api.speak("How long?", { followUp: true }));
+        const staleEnd = latestUtterance().onend!;
+        await call(() => api.stopSpeaking());
+        const before = Recognition.instances.length;
+        await call(() => {
+          staleEnd();
+          advance(60_000);
+        });
+        assert.equal(api.speaking, false);
+        assert.equal(Recognition.instances.length, before);
+        await call(() => api.speak("How long?", { followUp: true }));
+        await call(finishSpeech);
+        await call(() => api.stopSpeaking());
+        await call(() => advance(200));
+        assert.equal(
+          Recognition.instances.length,
+          before,
+          "Already queued automatic activation is canceled too",
+        );
+      },
+    );
+
+    await t.test(
+      "speech aborts recognition first and ignores any late captured commands",
+      async () => {
+        await call(() => api.startListening());
+        const recognition = latestRecognition();
+        const staleResult = recognition.onresult!;
+        const before = transcripts.length;
+        await call(() => api.speak("Paused."));
+        assert.equal(recognition.aborted, true);
+        assert.equal(api.listening, false);
+        await call(() =>
+          staleResult({ results: [[{ transcript: "Start duplicate timer" }]] }),
+        );
+        assert.equal(transcripts.length, before);
+        await call(() => api.stopSpeaking());
+      },
+    );
+
+    await t.test(
+      "permission errors release a session so manual retry works",
+      async () => {
+        await call(() => api.startListening());
+        await call(() =>
+          latestRecognition().onerror?.({ error: "not-allowed" }),
+        );
+        assert.equal(api.listening, false);
+        assert.match(api.error, /denied/);
+        const before = Recognition.instances.length;
+        await call(() => advance(60_000));
+        assert.equal(
+          Recognition.instances.length,
+          before,
+          "Permission failures do not retry",
+        );
+        await call(() => api.startListening());
+        assert.equal(api.listening, true);
+        await call(() => api.stopListening());
+      },
+    );
+
+    await t.test(
+      "blocked automatic starts, constructor failures, and pending permission can be stopped",
+      async () => {
+        Recognition.failStart = true;
+        await call(() => api.speak("How long?", { followUp: true }));
+        await call(finishSpeech);
+        await call(() => advance(150));
+        assert.equal(api.listening, false);
+        assert.match(api.error, /Automatic listening was blocked/);
+        Recognition.failStart = false;
+        Recognition.failConstructor = true;
+        await call(() => api.startListening());
+        assert.match(api.error, /could not start/);
+        Recognition.failConstructor = false;
+        Recognition.stallStart = true;
+        await call(() => api.startListening());
+        assert.equal(api.listening, true);
+        const recognition = latestRecognition();
+        await call(() => api.stopListening());
+        assert.equal(recognition.stopped, true);
+        assert.equal(api.listening, false);
+        Recognition.stallStart = false;
+      },
+    );
+
+    await t.test(
+      "speech-disabled questions can listen once and unsupported browsers keep text fallback",
+      async () => {
+        prefs = { ...prefs, speechEnabled: false };
+        await render();
+        const before = utterances.length;
+        await call(() => api.speak("How long?", { followUp: true }));
+        await call(() => advance(150));
+        assert.equal(utterances.length, before);
+        assert.equal(api.listening, true);
+        await call(() => api.stopListening());
+        browser.SpeechRecognition = undefined;
+        await render();
+        assert.equal(api.supported, false);
+        await call(() => api.startListening());
+        assert.equal(api.listening, false);
+        assert.match(api.error, /unavailable.*Type your command/);
+        browser.SpeechRecognition = Recognition;
+        prefs = { ...prefs, speechEnabled: true };
+        await render();
+      },
+    );
+
+    await t.test(
+      "playback failures and preference changes do not leave speech stuck",
+      async () => {
+        failSpeech = true;
+        await call(() => api.speak("Paused."));
+        assert.equal(api.speaking, false);
+        assert.match(api.error, /Speech playback is unavailable/);
+        failSpeech = false;
+        await call(() => api.speak("How long?", { followUp: true }));
+        prefs = { ...prefs, speechEnabled: false };
+        await render();
+        assert.equal(api.speaking, false);
+        const before = Recognition.instances.length;
+        await call(() => advance(20_000));
+        assert.equal(Recognition.instances.length, before);
+        prefs = { ...prefs, speechEnabled: true };
+        await render();
+      },
+    );
+
+    await t.test(
+      "hidden pages stop media and never restart it on becoming visible",
+      async () => {
+        await call(() => api.startListening());
+        const recognition = latestRecognition();
+        Object.defineProperty(document, "hidden", {
+          value: true,
+          configurable: true,
+        });
+        await call(() =>
+          document.dispatchEvent(new browser.Event("visibilitychange")),
+        );
+        assert.equal(recognition.aborted, true);
+        assert.equal(api.listening, false);
+        Object.defineProperty(document, "hidden", {
+          value: false,
+          configurable: true,
+        });
+        const before = Recognition.instances.length;
+        await call(() => {
+          document.dispatchEvent(new browser.Event("visibilitychange"));
+          advance(20_000);
+        });
+        assert.equal(Recognition.instances.length, before);
+      },
+    );
+
+    await t.test(
+      "unmount invalidates pending audio callbacks and releases listeners",
+      async () => {
+        voiceList = [];
+        await call(() => {
+          for (const listener of voiceListeners) listener();
+        });
+        assert.deepEqual(api.voices, []);
+        await call(() => api.speak("How long?", { followUp: true }));
+        const staleEnd = latestUtterance().onend!;
+        await call(() => root.unmount());
+        const before = Recognition.instances.length;
+        staleEnd();
+        advance(20_000);
+        assert.equal(Recognition.instances.length, before);
+        assert.equal(voiceListeners.size, 0);
+      },
+    );
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+    browser.close();
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
